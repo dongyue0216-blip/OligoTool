@@ -1,0 +1,8 @@
+{
+  "linker": "O=C(ON1C(=O)CCC1=O)C(CN=[N+]=[N-])(CN=[N+]=[N-])CN=[N+]=[N-]",
+  "payloads": ["CC#C", "CCC#C", "OCCC#C"],
+  "initial": "[C6N]",
+  "repeat": "rArCrGrU",
+  "lengths": [12, 24, 48],
+  "batchRows": 12
+}

@@ -2,14 +2,29 @@
 // A: immutable molecule checkpoints. Layout consumes this provenance; it never edits topology.
 const MoleculeBuilder=(()=>{
  const copy=x=>JSON.parse(JSON.stringify(x));
- const freeze=x=>{if(x&&typeof x==='object'){Object.values(x).forEach(freeze);Object.freeze(x);}return x;};
+ const frozen=new WeakSet(),checkpoints=new WeakSet(),validatedAssemblies=new WeakSet();
+ function freeze(x){
+  if(x&&typeof x==='object'&&!frozen.has(x)){
+   Object.values(x).forEach(freeze);
+   Object.freeze(x);
+   frozen.add(x);
+  }
+  return x;
+ }
  const fail=s=>{throw Error('MOLECULE_BUILDER: '+s);};
  function sitesFor(result,path){
   const graph=result.graph,used=new Set(result.assembly_graph.edges.flatMap(e=>[e.source.node+':'+e.source.site,e.target.node+':'+e.target.site]));
   for(const t of result.assembly_graph.terminations)if(t.kind==='linkage')used.add(t.at.node+':'+t.at.site);
+  const atomByNode=new Map();
+  graph.provenance.atoms.forEach((p,i)=>{
+   if(p.kind!=='building-block')return;
+   if(!atomByNode.has(p.node))atomByNode.set(p.node,new Map());
+   const atoms=atomByNode.get(p.node);
+   if(!atoms.has(p.local_atom))atoms.set(p.local_atom,i);
+  });
   return result.assembly_graph.nodes.flatMap(n=>Object.values(n.block.sites).map(s=>{
-   const atom=graph.provenance.atoms.findIndex(p=>p.node===n.id&&p.kind==='building-block'&&p.local_atom===s.atom);
-   if(atom<0)fail('attachment provenance missing');
+   const atom=atomByNode.get(n.id)?.get(s.atom);
+   if(atom===undefined)fail('attachment provenance missing');
    return {...copy(s),id:path+'/'+n.id+'/'+s.id,node:n.id,path,atom,localAtom:s.atom,block:n.block.id,label:s.direction==='branch'?'Branch '+s.index:s.direction,status:used.has(n.id+':'+s.id)?'occupied':'available'};
   }));
  }
@@ -19,12 +34,12 @@ const MoleculeBuilder=(()=>{
   while(pending.size){const seed=pending.values().next().value,atoms=[],queue=[seed];pending.delete(seed);while(queue.length){const i=queue.pop();atoms.push(i);for(const j of adj[i])if(pending.delete(j))queue.push(j);}atoms.sort((a,b)=>a-b);out.push({id:'component-'+atoms[0],atomIndices:atoms});}return out;
  }
  function validateComponents(graph,parts){for(const c of parts){const map=new Map(c.atomIndices.map((v,i)=>[v,i]));Reactions.validate({atoms:c.atomIndices.map(i=>graph.atoms[i]),bonds:graph.bonds.filter(b=>map.has(b.a)).map(b=>({...b,a:map.get(b.a),b:map.get(b.b)}))});}}
- function finish(value){
+ function finish(value,properties){
   Lite.core.molecularGraph(value.graph);
   const laneIds=new Set(),owned=new Set();
   for(const lane of value.assemblyGraph.lanes){
    if(laneIds.has(lane.id)||lane.parent&&!laneIds.has(lane.parent)||lane.points.length!==lane.atomIndices.length)fail('invalid assembly lane hierarchy');laneIds.add(lane.id);
-   if(lane.assembly)Lite.core.validateAssembly(copy(lane.assembly),Lite.linkageDefinitions);
+   if(lane.assembly&&!validatedAssemblies.has(lane.assembly))Lite.core.validateAssembly(copy(lane.assembly),Lite.linkageDefinitions);
    for(const [k,i]of lane.atomIndices.entries()){if(!Number.isInteger(i)||!value.graph.atoms[i]||owned.has(i)||!Number.isFinite(lane.points[k].x)||!Number.isFinite(lane.points[k].y))fail('invalid lane atom mapping');owned.add(i);}
   }
   const ids=new Set();for(const s of value.attachmentSites){
@@ -47,7 +62,7 @@ const MoleculeBuilder=(()=>{
   for(const site of value.attachmentSites){site.nodeInstanceId=site.nodeInstanceId||site.path+'/'+site.node;site.siteId=site.siteId||site.id.slice(site.id.lastIndexOf('/')+1);}
   const identities=new Set();for(const site of value.attachmentSites){const key=JSON.stringify([site.nodeInstanceId,site.siteId]);if(identities.has(key)||site.nodeInstanceId!==site.path+'/'+site.node||site.siteId!==site.id.slice(site.id.lastIndexOf('/')+1))fail('invalid stable site identity');identities.add(key);}
   value.assemblyGraph.covalentEdges=value.assemblyGraph.covalentEdges||[];
-  value.schemaVersion=1;value.schema='oligo-molecule-state';value.properties=Lite.graphProperties(value.graph);
+  value.schemaVersion=1;value.schema='oligo-molecule-state';value.properties=properties||Lite.graphProperties(value.graph);
   value.reactiveSites=value.components.length===1?Reactions.v2.detect([value.graph]).candidate_sites[0]:{status:'UNSUPPORTED',reason:'Select a covalent component for reaction analysis'};
   value.formula=value.properties.formula;value.average_mw=value.properties.average_mw;value.exact_mass=value.properties.exact_mass;
   if(typeof Optical!=="undefined"){
@@ -59,7 +74,11 @@ const MoleculeBuilder=(()=>{
    value.optical=Optical.analyze(value,Optical.pack,undefined,parent?
     {parent:parent.optical,modifier:op.secondaryInput,retainsOligo}:null);
   }
-  value.graph.photometry=copy(value.optical);return freeze(value);
+  value.graph.photometry=copy(value.optical);
+  freeze(value);
+  for(const lane of value.assemblyGraph.lanes)if(lane.assembly)validatedAssemblies.add(lane.assembly);
+  checkpoints.add(value);
+  return value;
  }
  function start(sequence){
   const r=Lite.calculate(sequence);r.graph.photometry=copy(r.optical);
@@ -122,18 +141,30 @@ const MoleculeBuilder=(()=>{
   return {...result,candidates:distinctProducts(result.plans.filter(c=>c.materialization_eligible),state.graph,secondary)};
  }
  function record(state){
+  if(checkpoints.has(state))return Sandbox.checkpointRecord(state);
   return Sandbox.record(state.graph,{moleculeState:state,assemblyGraph:state.assemblyGraph,optical:state.optical});
  }
  function react(state,{family,secondary=null,candidateId}){
   if(state.components.length!==1)fail('multi-component reaction selection not implemented');
   const inputs=secondary?[state.graph,secondary]:[state.graph],result=Reactions.v2.transform(family,inputs,candidateId);
   if(!result.product_graph)fail(result.detail||result.reason||result.status);
-  const map=result.product_graph.provenance.input_atom_maps[0],ag=copy(state.assemblyGraph),attachments=copy(state.attachmentSites);
+  const trusted=checkpoints.has(state),ag=copy({...state.assemblyGraph,lanes:[]});
+  ag.lanes=state.assemblyGraph.lanes.map(lane=>{
+   if(!trusted||!lane.assembly)return copy(lane);
+   return {...copy({...lane,assembly:null}),assembly:lane.assembly};
+  });
+  const map=result.product_graph.provenance.input_atom_maps[0],attachments=copy(state.attachmentSites);
   for(const s of attachments){const atom=map[s.atom];s.atom=atom;if(atom===null||atom===undefined)s.status='removed';else if(s.status==='available'&&!free(result.product_graph,s))s.status='occupied';}
   for(const lane of ag.lanes){const kept=lane.atomIndices.map((i,k)=>({i:map[i],p:lane.points[k],source:lane.sourceAtomIndices?.[k]??k})).filter(v=>v.i!==null&&v.i!==undefined);lane.atomIndices=kept.map(v=>v.i);lane.points=kept.map(v=>v.p);lane.sourceAtomIndices=kept.map(v=>v.source);lane.routes=(lane.routes||[]).map(r=>({...r,atoms:r.atoms.map(i=>map[i])})).filter(r=>r.atoms.every(i=>i!==null&&i!==undefined));}
   for(const edge of [...ag.branchEdges,...(ag.covalentEdges||[])]){edge.parentAnchor=map[edge.parentAnchor];edge.childAnchor=map[edge.childAnchor];edge.linkageAtoms=edge.linkageAtoms.map(i=>map[i]).filter(i=>i!==null&&i!==undefined);delete edge.linkageBonds;}
-  const groups=copy(state.presentationGroups||[]);for(const group of groups)group.mapping=group.mapping.map(i=>i===null?null:map[i]??null);if(secondary)groups.push({graph:copy(secondary),mapping:copy(result.product_graph.provenance.input_atom_maps[1])});
-  const operation={id:crypto.randomUUID(),type:'ReactionOperation',kind:family,candidate:copy(result.candidate),mapping:copy(result.mapping),inputStateIds:[state.id],inputStates:[copy(state)],secondaryInput:secondary?copy(secondary):null,inputAtomMaps:copy(result.product_graph.provenance.input_atom_maps),reactionDefinition:copy(result.step.definition),reactionDefinitionVersion:result.step.definition.schema_version,graphRevision:state.graphRevision+1,graphEdits:{encoding:'exact-product-snapshot/1',before:copy(inputs),after:copy(result.product_graph)},siteRemapping:attachments.map((s,i)=>({identity:{nodeInstanceId:s.nodeInstanceId,siteId:s.siteId},beforeAtom:state.attachmentSites[i].atom,afterAtom:s.atom??null,status:s.status}))};
+  const reagent=secondary?copy(secondary):null;
+  const groups=(state.presentationGroups||[]).map(group=>({
+   ...(trusted?group:copy(group)),mapping:group.mapping.map(i=>i===null?null:map[i]??null)
+  }));
+  if(reagent)groups.push({graph:reagent,mapping:copy(result.product_graph.provenance.input_atom_maps[1])});
+  const before=trusted?[state.graph]:[copy(state.graph)];
+  if(reagent)before.push(reagent);
+  const operation={id:crypto.randomUUID(),type:'ReactionOperation',kind:family,candidate:copy(result.candidate),mapping:copy(result.mapping),inputStateIds:[state.id],inputStates:[trusted?state:copy(state)],secondaryInput:reagent,inputAtomMaps:copy(result.product_graph.provenance.input_atom_maps),reactionDefinition:copy(result.step.definition),reactionDefinitionVersion:result.step.definition.schema_version,graphRevision:state.graphRevision+1,graphEdits:{encoding:'exact-product-snapshot/1',before,after:copy(result.product_graph)},siteRemapping:attachments.map((s,i)=>({identity:{nodeInstanceId:s.nodeInstanceId,siteId:s.siteId},beforeAtom:state.attachmentSites[i].atom,afterAtom:s.atom??null,status:s.status}))};
   if(result.candidate.product_state||['spaac/2','thiol-oxadiazole/2'].includes(result.candidate.transformation_id)){
    const provenance=result.product_graph.provenance;
    operation.graphEdits.removedAtoms=copy(provenance.removed_atoms);
@@ -143,7 +174,9 @@ const MoleculeBuilder=(()=>{
    operation.graphEdits.edits=copy(provenance.edits);
   }
   const optical=result.product_graph.photometry||{supported:false,status:'UNSUPPORTED',reason:'Reaction optical properties unavailable'};
-  const next=finish({id:crypto.randomUUID(),parentStateId:state.id,operation,history:[...state.history,operation],graph:result.product_graph,assemblyGraph:ag,attachmentSites:attachments,presentationGroups:groups,graphRevision:state.graphRevision+1,materialization:{status:'provenance-only',graphRevision:state.graphRevision+1,reason:'Reaction product graph is authoritative; lane assemblies are provenance'},interactionAnnotations:remapAnnotations(state.interactionAnnotations,map),optical});
+  const properties={...result.properties};
+  delete properties.optical;
+  const next=finish({id:crypto.randomUUID(),parentStateId:state.id,operation,history:[...state.history,operation],graph:result.product_graph,assemblyGraph:ag,attachmentSites:attachments,presentationGroups:groups,graphRevision:state.graphRevision+1,materialization:{status:'provenance-only',graphRevision:state.graphRevision+1,reason:'Reaction product graph is authoritative; lane assemblies are provenance'},interactionAnnotations:remapAnnotations(state.interactionAnnotations,map),optical},properties);
   // Record native reaction workflow for C's established triazole / fragment geometry.
   return next;
  }

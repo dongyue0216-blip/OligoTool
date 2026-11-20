@@ -3,7 +3,21 @@
 const Reactions = (() => {
  const copy=x=>JSON.parse(JSON.stringify(x));
  const fail=(x,code='CHEMISTRY_UNSUPPORTED')=>{const e=Error(code+': INVALID_REACTION_SITE: '+x);e.code=code;throw e;};
- const adj=(g,i)=>g.bonds.filter(b=>b.a===i||b.b===i).map(b=>({i:b.a===i?b.b:b.a,o:b.o}));
+ const scanNeighbors=(g,i)=>g.bonds.filter(b=>b.a===i||b.b===i).map(b=>({i:b.a===i?b.b:b.a,o:b.o}));
+ const topology=new WeakMap();
+ const adj=(g,i)=>topology.get(g)?.[i]??scanNeighbors(g,i);
+ // The index lives only within one synchronous, read-only motif scan.
+ // Editable graphs and reaction transactions never reuse a stale index.
+ function withTopology(g,scan){
+  if(topology.has(g))return scan();
+  const index=g.atoms.map(()=>[]);
+  for(const b of g.bonds){
+   index[b.a].push({i:b.b,o:b.o});
+   index[b.b].push({i:b.a,o:b.o});
+  }
+  topology.set(g,index);
+  try{return scan();}finally{topology.delete(g);}
+ }
  const bond=(g,a,b)=>g.bonds.find(x=>x.a===a&&x.b===b||x.a===b&&x.b===a);
  // Free primary/secondary aliphatic amines, including user-supplied graphs.
  // Saturated carbon neighbors exclude Kekule nucleobases as well as aromatic flags.
@@ -15,9 +29,13 @@ const Reactions = (() => {
   return ns.every(n=>n.o===1&&g.atoms[n.i].e==='C'&&!g.atoms[n.i].aromatic&&adj(g,n.i).every(v=>v.o===1));
  }
  function validate(value){
-  const g=Lite.core.molecularGraph(value),pairs=new Set();
-  for(const b of g.bonds){const k=[b.a,b.b].sort((a,b)=>a-b).join(':');if(pairs.has(k))fail('duplicate bond');pairs.add(k);}
-  g.atoms.forEach((a,i)=>{if(a.iso)fail('isotope graphs are not supported');const v=adj(g,i).reduce((s,b)=>s+b.o,0),t=Lite.valenceTarget(a,v);if((a.e==='H'&&a.h)||(a.e==='P'&&v!==5)||(a.e==='S'&&![0,1,2,4,6].includes(v)))fail('unsupported valence state');if(t===undefined||v+(a.e==='H'?0:a.h||0)!==t)fail('unsupported valence at atom '+(i+1));});
+  const g=Lite.core.molecularGraph(value),pairs=new Set(),valence=g.atoms.map(()=>0);
+  for(const b of g.bonds){
+   const k=Math.min(b.a,b.b)+':'+Math.max(b.a,b.b);
+   if(pairs.has(k))fail('duplicate bond');
+   pairs.add(k);valence[b.a]+=b.o;valence[b.b]+=b.o;
+  }
+  g.atoms.forEach((a,i)=>{if(a.iso)fail('isotope graphs are not supported');const v=valence[i],t=Lite.valenceTarget(a,v);if((a.e==='H'&&a.h)||(a.e==='P'&&v!==5)||(a.e==='S'&&![0,1,2,4,6].includes(v)))fail('unsupported valence state');if(t===undefined||v+(a.e==='H'?0:a.h||0)!==t)fail('unsupported valence at atom '+(i+1));});
   if(!Lite.connected(g))fail('disconnected graph');return g;
  }
  // Explicit neutral Kekule N-phosphorylimidazole: P-N1-C=N-C=C1.
@@ -348,13 +366,13 @@ const Reactions = (() => {
  }
  function detect(inputs){
   const gs=identify(inputs);
-  return {schema_version:'reaction-sites/2',inputs:gs,candidate_sites:gs.map((g,k)=>{
+  return {schema_version:'reaction-sites/2',inputs:gs,candidate_sites:gs.map((g,k)=>withTopology(g,()=>{
    const types=['amine','acylDonor','azide','alkyne','strainedAlkyne','tetrazine','strainedAlkene','terminalPhosphateNucleophile','m7GDPImidazolide','thiol','maleimide','disulfide'];
    const groups=Object.fromEntries(types.map(type=>[type,v2Sites(g,type).map(s=>decorate(s,g,k))]));
    const electrophiles=methylsulfonylOxadiazoleSites(g);
    if(electrophiles.length)groups.methylsulfonylOxadiazole=electrophiles.map(s=>decorate(s,g,k));
    return groups;
-  })};
+  }))};
  }
  function decorate(s,g,input){const selected_atom_ids=Object.fromEntries(Object.entries(s.atoms).map(([k,i])=>[k,g.atoms[i].reaction_atom_id]));
   return {...copy(s),input,selected_atom_ids,site_id:input+':'+s.type+':'+Object.values(selected_atom_ids).join('|')};

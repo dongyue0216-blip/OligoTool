@@ -116,6 +116,8 @@ const StructurePresentation=(()=>{
  function defaultMode(){if(document.body.dataset.defaultPresentation)return document.body.dataset.defaultPresentation;try{const p=JSON.parse(localStorage.getItem('oligo.workspace.c8.v1'));if(p?.version===1&&['schematic','detailed','chemical'].includes(p.mode))return p.mode;}catch{}return 'schematic';}
  // A's reaction-bond provenance also covers checkpoints saved before ring annotations.
  const reactionRingGrammar=Object.freeze({
+  'cuaac-1,4/2':{kind:'triazole',elements:'NNNCC',orders:'12121',start:-252,turn:1,
+   label:'1,4-Disubstituted 1,2,3-triazole',state:'CuAAC product'},
   'spaac/2':{kind:'triazole',elements:'NNNCC',orders:'12121',start:-252,turn:1,
    label:'Fused 1,2,3-triazole',state:'Selected connectivity; regioselectivity not predicted'},
   'iedda/2':{kind:'tetrazine_ligation',elements:'CNNCCC',orders:'212111',start:-90,turn:-1,
@@ -288,9 +290,12 @@ const StructurePresentation=(()=>{
     if(term.kind!=='linkage')continue;
     const p=positions.get(lane.id+'/'+term.at.node);if(!p)return fail('Unknown terminal mapping / 无法定位末端连接');
     const side=term.at.site===incoming(p.node)?-1:1,[dx,dy]=port(p.node,term.at.site,side);
-    const x=p.x+side*27,y=p.y+15,labels=term.linkages||[];
+    const labels=term.linkages||[],proximal=labels[0]||'P';
+    const text=labels.length>1?'P'+labels.length+(proximal==='PO'?'':' '+proximal):proximal;
+    const margin=badgeWidth(text)/2+2;
+    const x=Math.min(width-margin,Math.max(margin,p.x+side*27)),y=p.y+15;
     lines.push(`<path d="M ${p.x+dx} ${p.y+dy} L ${x} ${y}" fill="none" stroke="#536d64"/>`);
-    shapes.push(linkageBadge(x,y,labels.length>1?'P'+labels.length:labels[0]||'P',labels.length===1?labels[0]:'P'));
+    shapes.push(linkageBadge(x,y,text,labels.length===1||proximal!=='PO'?proximal:'P'));
    }
    height=top+(Math.ceil(nodes.length/columns)-1)*rowHeight+(compact?38:hasPMO?57:47);
   }

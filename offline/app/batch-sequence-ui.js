@@ -11,6 +11,7 @@ const BatchSequenceUI=(()=>{
    <button id="sequenceBatchPreview" disabled data-ui="validate.preview"></button>
    <label><span id="sequenceBatchLayoutLabel"></span> <input id="sequenceBatchLayout" type="number" min="1" max="500" step="1" required></label>
    <button id="sequenceBatchRun" class="primary" disabled data-ui="calculate"></button>
+   <label><input id="sequenceBatchSchematic" type="checkbox"> <span id="sequenceBatchSchematicLabel"></span></label>
    <button id="sequenceBatchDownload" disabled></button>
    <button id="sequenceBatchStructures" disabled></button>
   </div><p id="sequenceBatchStatus" role="status"></p><div class="batch-table"><table></table></div>`;
@@ -18,6 +19,7 @@ const BatchSequenceUI=(()=>{
   const get=id=>panel.querySelector('#sequenceBatch'+id);
   const file=get('File'),preview=get('Preview'),run=get('Run'),download=get('Download'),table=panel.querySelector('table');
   const structures=get('Structures'),layout=get('Layout'),sharedLayout=document.getElementById('basesPerColumn');
+  const schematic=get('Schematic');
   const syncLayout=()=>{layout.value=PresentationOptions.rows;};
   syncLayout();
   sharedLayout.addEventListener('change',syncLayout);
@@ -47,6 +49,7 @@ const BatchSequenceUI=(()=>{
    get('Upload').textContent=en()?'Upload workbook':'上传工作簿';
    download.textContent=en()?'Download results':'下载结果';
    structures.textContent=en()?'Download structures ZIP':'下载结构 ZIP';
+   get('SchematicLabel').textContent=en()?'Include schematic SVG':'包含示意 SVG';
    get('LayoutLabel').textContent=en()?'Bases per column':'每列碱基数';
    if(displayed)render(...displayed);
    if(summary)get('Status').textContent=summary[+en()];
@@ -95,16 +98,17 @@ const BatchSequenceUI=(()=>{
    finally{file.disabled=preview.disabled=false;run.disabled=!rows.length;}
   };
   run.onclick=async()=>{
-   layout.disabled=true;
+   layout.disabled=schematic.disabled=true;
    file.disabled=preview.disabled=run.disabled=download.disabled=structures.disabled=true;
    try{
-    result=await Batch.run(rows,{sequenceOnly:true,formats:['cdxml','schematic.svg'],progress:({done,total})=>say(`计算中 ${done} / ${total}`,`Calculating ${done} / ${total}`)});
+    const formats=schematic.checked?['cdxml','schematic.svg']:['cdxml'];
+    result=await Batch.run(rows,{sequenceOnly:true,formats,progress:({done,total})=>say(`计算中 ${done} / ${total}`,`Calculating ${done} / ${total}`)});
     render(result.rows,fields);
     const passed=result.rows.filter(r=>r['Workflow Status']==='PASS').length;
     say(`计算成功 ${passed} / ${result.total} · 结果预览最多 100 行`,`${passed} / ${result.total} calculated · first 100 results shown`);
    }catch(e){result=null;error(e);}
    finally{
-    layout.disabled=file.disabled=preview.disabled=run.disabled=false;
+    layout.disabled=schematic.disabled=file.disabled=preview.disabled=run.disabled=false;
     download.disabled=!result;
     structures.disabled=!result?.bytes;
    }
@@ -121,14 +125,11 @@ const BatchSequenceUI=(()=>{
    const current=result;
    structures.disabled=true;
    try{
-    const mapping=[['Sequence No.','Compound ID','CDXML','SVG']];
-    for(const row of current.rows){
-     const files=row['Output Name'].split('; ');
-     mapping.push([row['Sequence No.'],row['Compound ID'],files.find(name=>name.endsWith('.cdxml'))||'',files.find(name=>name.endsWith('.svg'))||'']);
-    }
+    const columns=[...fields,'Workflow Status','OD Status','Structure Status','Output Name'];
+    const results=[columns.map(label),...current.rows.map(row=>columns.map(field=>value(row,field)))];
     const book=XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet(mapping),'Files');
-    current.zip.file('file-map.xlsx',XLSX.write(book,{type:'array',bookType:'xlsx',compression:true}));
+    XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet(results),'Results');
+    current.zip.file('results.xlsx',XLSX.write(book,{type:'array',bookType:'xlsx',compression:true}));
     const bytes=await current.zip.generateAsync({type:'uint8array',compression:'DEFLATE'});
     const url=URL.createObjectURL(new Blob([bytes],{type:'application/zip'}));
     const link=document.createElement('a');

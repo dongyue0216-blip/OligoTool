@@ -2,7 +2,7 @@
 // Local library boundary. No network, chemistry transformations or built-in writes.
 const ChemistryLibrary=(()=>{
  const REAGENT_KEY='oligo-disabled-builtin-reagents-v1';
- const TOOLKIT_VERSION='2.4.3-rc3-cl2';
+ const TOOLKIT_VERSION='2.5.0';
  const KEY='oligo-user-chemistry-library-baseline-v1',LEGACY=[];
  const copy=x=>JSON.parse(JSON.stringify(x)),fail=s=>{throw Error('LIBRARY: '+s);};
  const uuid=()=>globalThis.crypto.randomUUID();
@@ -16,14 +16,21 @@ const ChemistryLibrary=(()=>{
   return actual===expected;
  }
  function normalize(name,input,previous={}){
-  const target=Object.create(null),runtime=Lite.registerCustom(name,copy(input),target);
+  const assembly=input.assembly_supported!==false;
+  if(!Lite.validCustomSymbol(name))fail('invalid standard name or symbol');
+  const runtime=assembly?Lite.registerCustom(name,copy(input),Object.create(null)):
+   {...copy(input.graph),id:'{'+name+'}',attachments:{}};
+  if(!assembly){
+   delete runtime.source;
+   Reactions.validate(runtime);
+  }
   if(input.graph?.metadata)runtime.metadata=copy(input.graph.metadata);
   // Registration validates attachment chemistry but also lays out the graph. Library migration preserves source coordinates.
   for(let i=0;i<runtime.atoms.length;i++)for(const k of ['x','y','z']){delete runtime.atoms[i][k];if(input.graph.atoms[i][k]!==undefined)runtime.atoms[i][k]=input.graph.atoms[i][k];}
   const block=Lite.core.buildingBlock(runtime);
   const r={schemaVersion:1,id:previous.id||uuid(),source:'user',name:previous.name||input.graph?.metadata?.displayName||name,symbol:name,block,runtime,
    provenance:previous.provenance||{createdAt:new Date().toISOString(),createdWithToolkitVersion:TOOLKIT_VERSION,originalSource:input.source||input.graph?.source||input.graph?.normalization||input.graph?.provenance||null,originalSchemaVersion:input.schema_version||input.graph?.schema_version||null}};
-  const properties=Lite.graphProperties(runtime);for(const k of ['formula','average_mw','exact_mass'])r[k]=properties[k];r.assembly_supported=true;
+  const properties=Lite.graphProperties(runtime);for(const k of ['formula','average_mw','exact_mass'])r[k]=properties[k];r.assembly_supported=assembly;
   r.graphIdentity=identity(block);return r;
  }
  function validate(r){
@@ -41,7 +48,11 @@ const ChemistryLibrary=(()=>{
   // an isolated, non-catalog symbol; never install or rename that temporary block.
   const reserved=new Set(Lite.builtinAudit().filter(row=>row.assembly_ready).flatMap(row=>row.names.map(n=>n.toLowerCase())));
   let validationName='LibraryCheck0',suffix=0;while(reserved.has(validationName.toLowerCase()))validationName='LibraryCheck'+(++suffix);
-  const n=normalize(validationName,{graph:g,attachments,optical:g.optical,extinction:g.extinction});
+  if(r.assembly_supported===false){
+   if(Object.keys(g.attachments||{}).length||Object.keys(g.sites||{}).length)fail('molecule has assembly sites');
+   Reactions.validate(g);
+  }
+  const n=r.assembly_supported===false?null:normalize(validationName,{graph:g,attachments,optical:g.optical,extinction:g.extinction});
   const b=Lite.core.buildingBlock(g);
   if(identity(r.block)!==r.graphIdentity)fail('graph / AttachmentSites mismatch');
   // Add only deterministic derived fields within the supported v2.00+ schema.
@@ -56,20 +67,27 @@ const ChemistryLibrary=(()=>{
   const fields=['atom','direction','element','connection_class','compatibility_domain','unconnected','local_bonds'];
   const permissions=['allowed_linkage_classes','internal_phosphorus','terminal_phosphorus'];
   const contract=s=>Object.fromEntries(fields.map(k=>[k,s[k]]));
-  const sites=Object.values(b.sites),expected=Object.values(n.block.sites);
+  const sites=Object.values(b.sites),expected=Object.values(n?.block.sites||{});
   if(sites.length!==expected.length||sites.some(s=>!expected.some(t=>includesSnapshot(contract(s),contract(t))&&permissions.every(key=>
    s[key]==null||(Array.isArray(s[key])&&s[key].every(linkage=>t[key]?.includes(linkage)))))))fail('invalid stored attachment chemistry');
   const edges=new Set();for(const bond of g.bonds){const edge=[bond.a,bond.b].sort((a,b)=>a-b).join(':');if(edges.has(edge))fail('duplicate bond');edges.add(edge);}
   if(!Lite.connected(g))fail('disconnected assembly block');const properties=Lite.graphProperties(g);
   // Optional additive fields keep existing schema-v1 records readable.
   for(const k of ['formula','average_mw','exact_mass'])if(r[k]!==undefined&&r[k]!==properties[k])fail('stored '+k+' differs from graph');
-  if(r.assembly_supported!==undefined&&r.assembly_supported!==true)fail('invalid assembly support flag');return copy(r);
+  if(r.assembly_supported!==undefined&&r.assembly_supported!==true&&r.assembly_supported!==false)fail('invalid assembly support flag');return copy(r);
  }
  function envelope(records=[],id=uuid()){return {schema:'oligo-user-chemistry-library',schemaVersion:1,libraryId:id,records};}
  function decode(data,origin='JSON'){
   if(data?.schema==='oligo-user-chemistry-library'){
    if(data.schemaVersion!==1||typeof data.libraryId!=='string'||!data.libraryId||!Array.isArray(data.records))fail('unsupported envelope/version');
-   const e=copy(data);e.records=e.records.map(validate);if(e.team!==undefined){
+   const e=copy(data);e.records=e.records.map(validate);
+   if(e.reactionReagents!==undefined){
+    if(!Array.isArray(e.reactionReagents)||e.reactionReagents.some(row=>row?.assembly_supported!==false))
+     fail('invalid stored reaction reagents');
+    e.records.push(...e.reactionReagents.map(validate));
+    delete e.reactionReagents;
+   }
+   if(e.team!==undefined){
     if(!e.team||!Array.isArray(e.team.records))fail('invalid Team Library');
     e.records.push(...e.team.records.map(validate));
     if(e.team.metadata)e.metadata={...e.team.metadata,...e.metadata};
@@ -119,6 +137,13 @@ const ChemistryLibrary=(()=>{
  }
  function compareGraph(old,incoming,left,right){
   if(left.key!==right.key)return 'different';
+  if((old.assembly_supported===false||incoming.assembly_supported===false)&&
+     old.runtime.bonds.some(b=>b.o===2||b.s)){
+   const a=typeof SmallFragmentDepictor==='undefined'?null:SmallFragmentDepictor.productIdentity(old.runtime);
+   const b=typeof SmallFragmentDepictor==='undefined'?null:SmallFragmentDepictor.productIdentity(incoming.runtime);
+   if(!a||!b)return 'uncertain';
+   if(a!==b)return 'different';
+  }
   const direct=left.signatures.map((_,i)=>i);
   const target=definitionKey(incoming,direct);
   const indexed=direct.every(i=>left.signatures[i]===right.signatures[i]&&
@@ -271,11 +296,18 @@ const ChemistryLibrary=(()=>{
     return {symbol:label,name,type};
    });
  }
+ // Earlier versions read only records and preserve unknown envelope fields.
+ // Keep reagents outside records on disk so a source rollback still opens the library.
+ function storageEnvelope(state){
+  const reactionReagents=state.records.filter(r=>r.assembly_supported===false);
+  return reactionReagents.length?
+   {...state,records:state.records.filter(r=>r.assembly_supported!==false),reactionReagents}:state;
+ }
  function create(storage){
   let state=envelope(),stamp=null,blocked=false,status='';
-  const registry=rows=>{const t=Object.create(null);for(const r of rows){validate(r);t[r.runtime.id]=copy(r.runtime);}return t;};
+  const registry=rows=>{const t=Object.create(null);for(const r of rows){validate(r);if(r.assembly_supported!==false)t[r.runtime.id]=copy(r.runtime);}return t;};
   function install(rows){const t=registry(rows);for(const k of Object.keys(Lite.customLibrary))delete Lite.customLibrary[k];Object.assign(Lite.customLibrary,t);}
-  function commit(next){if(blocked)fail('current library is unreadable; original storage preserved');check(allRows(next));const rows=allRows(next),registered=registry(rows);if(storage.getItem(KEY)!==stamp)fail('library changed in another window; reload before editing');const raw=JSON.stringify(next);
+  function commit(next){if(blocked)fail('current library is unreadable; original storage preserved');check(allRows(next));const rows=allRows(next),registered=registry(rows);if(storage.getItem(KEY)!==stamp)fail('library changed in another window; reload before editing');const raw=JSON.stringify(storageEnvelope(next));
    // Snapshot the exact previous bytes before any successful replacement. Quota failure aborts the commit.
    if(stamp!==null){storage.setItem(KEY+'-backup',stamp);if(storage.getItem(KEY+'-backup')!==stamp)fail('backup verification failed');}
    storage.setItem(KEY,raw);stamp=raw;for(const k of Object.keys(Lite.customLibrary))delete Lite.customLibrary[k];Object.assign(Lite.customLibrary,registered);state=copy(next);}
@@ -304,10 +336,37 @@ const ChemistryLibrary=(()=>{
    if(enabled)ids.delete(id);else ids.add(id);
    storage.setItem(REAGENT_KEY,JSON.stringify([...ids]));
   }
-  return {load,ingest,get blocked(){return blocked;},get status(){return status;},get state(){return copy(state);},exportJSON:()=>JSON.stringify({...copy(state),exportedAt:new Date().toISOString()},null,2),
+  return {load,ingest,get blocked(){return blocked;},get status(){return status;},get state(){return copy(state);},exportJSON:()=>JSON.stringify({...copy(storageEnvelope(state)),exportedAt:new Date().toISOString()},null,2),
    add(name,input){const r=normalize(name,input),result=plan(state,[r],'custom');
     if(result.pending)fail('Merge review required: '+result.preview[0].kind);if(result.preview[0].action==='add')commit(result.next);
     return result.preview[0].action==='add'?r:result.preview[0].matches[0].old;
+   },
+   addImported(inputs){
+    let next=state,saved=0,skipped=0;
+    const issues=[];
+    const ordered=inputs.slice().sort((a,b)=>Number(b.input.assembly_supported)-Number(a.input.assembly_supported));
+    for(const {name,symbol,input} of ordered){
+     try{
+      const existing=allRows(next),sourceId=input.graph.source?.id;
+      if(sourceId&&existing.some(r=>r.provenance.originalSource?.id===sourceId)){skipped++;continue;}
+      const taken=new Set(existing.flatMap(r=>[r.name.toLowerCase(),r.symbol.toLowerCase()]));
+      let display=name;
+      for(let n=2;taken.has(display.toLowerCase());n++){
+       const suffix=' ('+n+')';
+       display=name.slice(0,500-suffix.length)+suffix;
+      }
+      const row=normalize(symbol,input,{name:display});
+      const result=plan(next,[row],'custom');
+      const [proposal]=result.preview;
+      if(proposal.kind==='naming'||proposal.kind==='duplicate'){skipped++;continue;}
+      if(proposal.kind==='definition'&&row.assembly_supported===false&&
+         proposal.matches.every(({old})=>old.assembly_supported!==false)){skipped++;continue;}
+      if(proposal.pending)fail('Merge review required: '+proposal.kind);
+      next=result.next;saved++;
+     }catch(error){issues.push(name+' · '+error.message);}
+    }
+    if(saved)commit(next);
+    return {saved,skipped,issues};
    },
    update(id,name,symbol,input,preserveGraph=false){
     const old=state.records.find(r=>r.id===id);
@@ -317,6 +376,7 @@ const ChemistryLibrary=(()=>{
      const runtimeInput={...input,optical:old.runtime.optical,extinction:old.runtime.extinction};
      const updated=normalize('LibraryEdit'+uuid().replaceAll('-','').slice(0,12),runtimeInput,row);
      updated.runtime.id=row.runtime.id;
+     row.assembly_supported=true;
      if(preserveGraph){
       const sites=Object.create(null),used=new Set();
       for(const [key,site] of Object.entries(updated.runtime.attachments)){
@@ -365,7 +425,7 @@ const ChemistryLibrary=(()=>{
    reagents(source,family,starting){
     const disabled=source==='builtin'?disabledReagents():null;
     const rows=source==='builtin'?builtinReagents().filter(r=>!r.referenceOnly&&!disabled.has(r.id)):
-     allRows(state).map(r=>({id:r.id,name:r.symbol,source:'user',graph:r.runtime}));
+     allRows(state).map(r=>({id:r.id,name:r.assembly_supported===false?r.name:r.symbol,source:'user',graph:r.runtime}));
     if(family==null)return copy(rows);
     if(family==='DisulfideReduction')return [];
     return copy(rows.filter(row=>

@@ -11,9 +11,9 @@ const LocalViewers=(()=>{
  }
  function serializeChemDraw(graph){return Lite.cdxml(graph);}
  function exportChemDraw(name,record){download(name+'.cdxml',serializeStructure(record,'cdxml'),'application/xml');}
- function chemicalDrawing(record,rows=PresentationOptions.rows){return Sandbox.C.present(record,false,{rows}).drawing;}
+ function chemicalDrawing(record,rows=PresentationOptions.rows){return Sandbox.C.drawing(record,{rows});}
  function serializeStructure(record,format,{name='',language=document.documentElement.lang,schematic,drawing,rows=PresentationOptions.rows}={}){
-  if(format==='svg')return Sandbox.C.present(record,false,{rows}).svg;
+  if(format==='svg')return Lite.svg(drawing||chemicalDrawing(record,rows));
   if(format==='schematic.svg'){
    const scene=schematic||StructurePresentation.schematic(record,{language,basesPerColumn:rows});
    if(!scene.supported)throw Error(scene.reason);

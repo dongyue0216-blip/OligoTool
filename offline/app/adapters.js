@@ -3,10 +3,27 @@
 const Sandbox=(()=>{
  const clone=x=>JSON.parse(JSON.stringify(x));
  const identity=g=>JSON.stringify({atoms:g.atoms.map(({x,y,z,...a})=>a),bonds:g.bonds});
- const freeze=x=>{if(x&&typeof x==='object'){Object.values(x).forEach(freeze);Object.freeze(x);}return x;};
+ function freeze(x,visited=new WeakSet()){
+  if(x&&typeof x==='object'&&!visited.has(x)){
+   visited.add(x);
+   for(const child of Object.values(x))freeze(child,visited);
+   Object.freeze(x);
+  }
+  return x;
+ }
+ function recordFields(graph,metrics){
+  return {schema:'sandbox-record/1',graph,normalizedMolecularGraph:Lite.presentationInput(graph),metrics,
+   provenance:graph.provenance||graph.normalization||null,source:'A · actual local snapshot v0.11.1 + normalization artifact',mock:false};
+ }
  function record(graph,extra={}){
   const g=freeze(clone(graph));
-  return freeze({schema:'sandbox-record/1',graph:g,normalizedMolecularGraph:Lite.presentationInput(g),metrics:Lite.graphProperties(g),provenance:g.provenance||g.normalization||null,source:'A · actual local snapshot v0.11.1 + normalization artifact',mock:false,...extra});
+  return freeze({...recordFields(g,Lite.graphProperties(g)),...extra});
+ }
+ function checkpointRecord(state){
+  // The builder uses this entry point only for its own deeply frozen states.
+  const fields=recordFields(state.graph,state.properties);
+  freeze(fields.normalizedMolecularGraph);
+  return Object.freeze({...fields,moleculeState:state,assemblyGraph:state.assemblyGraph,optical:state.optical});
  }
  const A={
   sequence:s=>{const r=Lite.calculate(s);r.graph.photometry=r.optical;return record(r.graph,{assemblyGraph:r.assembly_graph,optical:r.optical,input:s});},
@@ -48,7 +65,9 @@ const Sandbox=(()=>{
    // Locate this step's real N3C2 center from A provenance, not a generic ring.
    const cs=cuaac.map(b=>[b.a,b.b].find(i=>graph.atoms[i].e==='C'));
    const ns=cuaac.map(b=>[b.a,b.b].find(i=>graph.atoms[i].e==='N'));
-   const neighbors=i=>graph.bonds.filter(b=>b.a===i||b.b===i).map(b=>b.a===i?b.b:b.a);
+   const adjacency=graph.atoms.map(()=>[]);
+   for(const b of graph.bonds){adjacency[b.a].push(b.b);adjacency[b.b].push(b.a);}
+   const neighbors=i=>adjacency[i];
    const middle=neighbors(ns[0]).find(i=>graph.atoms[i].e==='N'&&neighbors(i).includes(ns[1]));
    if(middle===undefined||!neighbors(cs[0]).includes(cs[1]))return graph;
    const proximal=ns.find(i=>neighbors(i).some(j=>!ns.includes(j)&&j!==middle&&!cs.includes(j))),pi=ns.indexOf(proximal);
@@ -70,7 +89,13 @@ const Sandbox=(()=>{
     const radial=angle+Math.atan2(points[2].y-center.y,points[2].x-center.x),old=first===undefined?radial:Math.atan2(graph.atoms[first].y-root.y,graph.atoms[first].x-root.x),turn=radial-old,rc=Math.cos(turn),rs=Math.sin(turn);
     for(const i of component){const p=graph.atoms[i],x=p.x-root.x,y=p.y-root.y;g.atoms[i].x=target.x+rc*x-rs*y;g.atoms[i].y=target.y+rs*x+rc*y;}
     const moving=new Set([...cycle,...component]);let score=0;
-    for(const i of moving)for(let j=0;j<g.atoms.length;j++)if(!moving.has(j)&&!neighbors(i).includes(j)){const d=Math.hypot(g.atoms[i].x-g.atoms[j].x,g.atoms[i].y-g.atoms[j].y);score+=Math.max(0,1.2-d)**2*100;}
+    const fixed=g.atoms.flatMap((a,i)=>moving.has(i)?[]:[i]);
+    for(const i of moving)for(const j of fixed){
+     const dx=g.atoms[i].x-g.atoms[j].x,dy=g.atoms[i].y-g.atoms[j].y;
+     if(Math.abs(dx)>=1.2||Math.abs(dy)>=1.2||neighbors(i).includes(j))continue;
+     const d=Math.hypot(dx,dy);
+     score+=Math.max(0,1.2-d)**2*100;
+    }
     // Favor the substituent anchor direction when both sides have room.
     score+=Math.abs(Math.atan2(Math.sin(turn),Math.cos(turn)))*.01;
     for(const route of g.routes||[])if(route.atoms?.every(i=>component.includes(i)))route.points=route.points.map(([x,y])=>[target.x+rc*(x-root.x)-rs*(y-root.y),target.y+rs*(x-root.x)+rc*(y-root.y)]);
@@ -89,16 +114,24 @@ const Sandbox=(()=>{
  }
  const C={
   present(r,on=true,options){
+   return present(r,on,options);
+  },
+  drawing(r,options){
+   return present(r,false,options,'drawing').drawing;
+  }
+ };
+ function present(r,on,options,output=null){
    const before=identity(r.graph),provider=typeof FragmentComposition!=='undefined'?FragmentComposition.coordinates(r,0,options):typeof SmallFragmentDepictor!=='undefined'?SmallFragmentDepictor.coordinates(r):{graph:r.graph,status:'not loaded'},layout=Presentation.layout({graph:provider.graph,semantics:provider.composed?{routes:provider.graph.routes||[]}:semantics(r.graph)}),drawing=ringCoordinates(Presentation.materialize(r.graph,layout));
+   if(identity(r.graph)!==before||identity(drawing)!==before)throw Error('C_IDENTITY_CHANGED');
+   const after=Lite.graphProperties(drawing);if(JSON.stringify(after)!==JSON.stringify(r.metrics))throw Error('C_METRICS_CHANGED');
+   if(output==='drawing')return {drawing};
    layout.metadata.smallFragmentProvider=provider.status;if(provider.transforms)layout.metadata.compositionTransforms=provider.transforms;if(provider.warnings)layout.metadata.warnings.push(...provider.warnings);layout.coordinates=drawing.atoms.map(a=>({x:a.x,y:a.y}));
    if(typeof SandboxValidation!=='undefined'&&SandboxValidation.ring(drawing)){const xs=drawing.atoms.map(a=>a.x),ys=drawing.atoms.map(a=>a.y);layout.bounds={minX:Math.min(...xs),minY:Math.min(...ys),maxX:Math.max(...xs),maxY:Math.max(...ys)};layout.metadata.sandboxAdapter='existing A triazole → regular pentagon coordinates only';}
    const ag=abbreviationGraph(drawing),protectedAtomIds=r.assemblyGraph||drawing.atoms.some(a=>a.s)||drawing.bonds.some(b=>b.s)?ag.atoms.map(a=>a.id):[];
    const session=AbbreviationPresentation.create(ag,SNAPSHOT_DATA.templates,{protectedAtomIds,on}),view=session.view();
-   if(identity(r.graph)!==before||identity(drawing)!==before)throw Error('C_IDENTITY_CHANGED');
-   const after=Lite.graphProperties(drawing);if(JSON.stringify(after)!==JSON.stringify(r.metrics))throw Error('C_METRICS_CHANGED');
-   return {drawing,layout,view,svg:renderView(drawing,view.groups),quality:Lite.quality(drawing),invariant:true,mock:false,engine:layout.metadata.engine+' + C pendant matcher; integrated SVG / existing-triazole coordinate adapters',status:layout.metadata.warnings.length?'REVIEW':'PASS'};
-  }
- };
+   const svg=renderView(drawing,view.groups);
+   return {drawing,layout,view,svg,quality:Lite.quality(drawing),invariant:true,mock:false,engine:layout.metadata.engine+' + C pendant matcher; integrated SVG / existing-triazole coordinate adapters',status:layout.metadata.warnings.length?'REVIEW':'PASS'};
+ }
  function aliasMol(){const g=clone(Lite.parseSmiles('CCO').graph);g.atoms.push({e:'*',h:0,q:0,x:4.5,y:0});g.bonds.push({a:2,b:3,o:1,s:0});return Lite.mol(g).replace('M  END','A    4\nAc\nM  END');}
  const fixtures=[
   {id:'20mer',name:'20-mer · 5′ → 3′ bamboo',kind:'sequence',input:'rArCrGrU'.repeat(5)},
@@ -122,6 +155,6 @@ const Sandbox=(()=>{
   for(let i=0;i<f.steps;i++){const [id,n]=[['amide','smcc'],['maleimide-reverse','azidothiol'],['cuaac','alkyne']][i],g=reagent(n);w=A.preview(w,id,g,selection(w,id,g));}
   return {record:A.checkpoint(w,w.steps.length),workflow:w};
  }
- return {A,C,record,identity,clone,fixtures,loadFixture,reagent,selection,aliasMol};
+ return {A,C,record,checkpointRecord,identity,clone,fixtures,loadFixture,reagent,selection,aliasMol};
 })();
 

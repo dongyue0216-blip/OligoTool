@@ -91,8 +91,10 @@ const ChemistryCore = (() => {
    else if(t.kind==='linkage'){
     if(t.cap!=='neutral-acid')fail('undefined terminal cap '+t.cap);
     if(!t.linkages?.length)fail('empty terminal linkage path');
-    for(const code of t.linkages){const l=requireLinkage(definitions,code);if(!l.terminal_forms.includes('neutral-acid'))fail('unsupported terminal form '+code+'; no neutral-acid cap defined','UNSUPPORTED_TERMINAL_FORM');site(n.block,t.at.site,l,'terminal','target');}
-    if(t.linkages.length>1&&t.linkages.some(c=>c!=='PO'))fail('modified polyphosphate positions undefined','UNDEFINED_MODIFIED_POLYPHOSPHATE');
+    const proximal=requireLinkage(definitions,t.linkages[0]);
+    if(!proximal.terminal_forms.includes('neutral-acid'))fail('unsupported terminal form '+proximal.id+'; no neutral-acid cap defined','UNSUPPORTED_TERMINAL_FORM');
+    site(n.block,t.at.site,proximal,'terminal','target');
+    if(t.linkages.slice(1).some(code=>code!=='PO'))fail('Only the residue-adjacent phosphorus is assigned a modification by terminal notation; distal P–O–P units require PO','UNDEFINED_MODIFIED_POLYPHOSPHATE');
    }else fail('unknown termination kind');
   }
   for(const n of ag.nodes)for(const s of Object.values(n.block.sites))if(!used.has(n.id+':'+s.atom)&&!terminated.has(n.id+':'+s.atom))fail('missing explicit termination '+n.id+':'+s.id);
@@ -115,7 +117,8 @@ const ChemistryCore = (() => {
   for(const n of nodes)for(const [id,s] of Object.entries(n.block.sites))if(!occupied.has(n.id+':'+id)){
    const side=n.position===1&&id===direction(n,'target')?'five':n.position===nodes.length&&id===direction(n,'source')?'three':null;
    const count=side?p.terminal[side]:0;
-   terminations.push({id:'t'+(terminations.length+1),at:{node:n.id,site:id},kind:count?'linkage':'site',...(count?{linkages:Array(count).fill(p.terminalChemistry[side]),cap:'neutral-acid'}:{state:s.unconnected.state})});
+   // Paths run from the residue outwards. The notation marker modifies only the adjacent phosphorus.
+   terminations.push({id:'t'+(terminations.length+1),at:{node:n.id,site:id},kind:count?'linkage':'site',...(count?{linkages:[p.terminalChemistry[side],...Array(count-1).fill('PO')],cap:'neutral-acid'}:{state:s.unconnected.state})});
   }
   for(const [side,count]of Object.entries(p.terminal))if(count){const n=side==='five'?nodes[0]:nodes[nodes.length-1],id=direction(n,side==='five'?'target':'source');if(!n.block.sites[id])fail(n.block.id+' missing terminal '+id,'MISSING_ATTACHMENT_SITE');if(occupied.has(n.id+':'+id))fail(n.block.id+' terminal '+id+' is occupied','ATTACHMENT_ALREADY_USED');}
   return validateAssembly({schema_version:'assembly-graph/1',nodes,edges,terminations},definitions);

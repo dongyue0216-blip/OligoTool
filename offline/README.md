@@ -1,4 +1,4 @@
-# Oligo Toolkit v2.4.3
+# Oligo Toolkit v2.5.0
 
 完整解压 ZIP，然后用 Edge 或 Chrome 打开 `Start.html`。只需浏览器，可离线使用。
 
@@ -23,6 +23,12 @@ Browser storage can be isolated by file path and profile. When extracting to a n
 
 Apply the built-in DBCO reagent to a C6N oligo, add a step, and upload examples/JQ1.mol. Quick mode detects SPAAC. If two different connectivities appear, select the C-N bond pairing before Preview and Apply. Advanced / Manual starts at Auto-detect for each new step.
 
+
+## v2.5.0
+
+- Coupling 支持批量结构导入、并排预览和逐行报价，默认导出 CDXML 与 Results Excel。
+- Coupling 和 Custom Chemistry 共用 MOL、SDF、CDXML 导入，保留受支持的立体键和芳香键信息。
+- 多步批量偶联复用中间结果并优化绘图，末端多磷酸标记修饰靠近残基的磷。
 
 ## v2.4.3
 

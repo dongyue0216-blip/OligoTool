@@ -38,7 +38,7 @@ const BranchLayout=(()=>{
  }
 
  function coordinates(state,{rows=PresentationOptions.rows,straight=false}={}){
-  let g=JSON.parse(JSON.stringify(state.graph)),owned=new Set(),ag=state.assemblyGraph,placements=new Map();let bottom=-Infinity;
+  const g=JSON.parse(JSON.stringify(state.graph)),owned=new Set(),ag=state.assemblyGraph,placements=new Map();let bottom=-Infinity;
   g.routes=[];
   for(const lane of ag.lanes){
    if(!lane.atomIndices.length)continue;
@@ -80,7 +80,14 @@ const BranchLayout=(()=>{
   if(typeof Presentation!=='undefined')for(const group of state.presentationGroups||[]){
    const source=typeof SmallFragmentDepictor!=='undefined'?SmallFragmentDepictor.coordinates({graph:group.graph}).graph:group.graph,atoms=group.mapping.filter(i=>i!==null&&i!==undefined),moving=new Set(atoms),joins=g.bonds.flatMap((b,i)=>moving.has(b.a)!==moving.has(b.b)?[i]:[]);
    source.atoms.forEach((a,i)=>{const to=group.mapping[i];if(to!==null&&to!==undefined){g.atoms[to].x=a.x;g.atoms[to].y=a.y;}});
-   if(joins.length){const layout=Presentation.layout({graph:g,semantics:{routes:g.routes||[],groups:[{id:'operation-secondary',atoms}],placements:[{group:'operation-secondary',bonds:joins}]}});g=Presentation.materialize(g,layout);}
+   if(joins.length){
+    // The assembled graph is private to this call. Apply only the coordinate
+    // sidecar here and let the final presentation validate the full topology.
+    const layout=Presentation.layout({graph:g,semantics:{routes:g.routes,groups:[{id:'operation-secondary',atoms}],
+     placements:[{group:'operation-secondary',bonds:joins}]}},true);
+    g.atoms.forEach((atom,i)=>Object.assign(atom,layout.coordinates[i]));
+    g.routes=layout.visualBonds;
+   }
   }
   return {graph:g,composed:true,status:'hierarchical sequence lanes / real branch anchors / coordinate-only routing'};
  }

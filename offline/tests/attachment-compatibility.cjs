@@ -97,9 +97,10 @@ for (const unit of xna) {
  for (const count of [2, 3]) {
   const cap = '(' + 'p'.repeat(count) + ')';
   verify(cap + unit + cap, [], [['upstream', Array(count).fill('PO')], ['downstream', Array(count).fill('PO')]]);
-  for (const [symbol] of linkages.filter(([marker]) => marker)) {
-   assert.throws(() => L.calculate(cap + symbol + unit), reason('UNDEFINED_MODIFIED_POLYPHOSPHATE'));
-   assert.throws(() => L.calculate(unit + symbol + cap), reason('UNDEFINED_MODIFIED_POLYPHOSPHATE'));
+  for (const [symbol, code] of linkages) {
+   const path = [code, ...Array(count - 1).fill('PO')];
+   verify(cap + symbol + unit, [], [['upstream', path]]);
+   verify(unit + symbol + cap, [], [['downstream', path]]);
   }
  }
 }
@@ -149,7 +150,7 @@ for (const unit of xna) for (const [symbol, code] of linkages) {
  const state = M.restore(M.exportJSON(M.start(sequence)));
  assert.equal(state.formula, chemistry.formula);
  const view = C.schematic({moleculeState:state});
- assert(view.supported && view.svg.includes('upstream → downstream') && !view.svg.includes('5′ → 3′'), sequence);
+ assert(view.supported && view.svg.includes('Upstream → downstream') && !view.svg.includes('5′ → 3′'), sequence);
  assert(view.svg.includes('data-linkage="' + code + '"'), sequence);
 }
 
@@ -166,12 +167,14 @@ const repeated = copy(valid);
 repeated.edges.push({...copy(repeated.edges[0]), id:'repeat'});
 assert.throws(() => L.expandAssemblyGraph(repeated), reason('ATTACHMENT_ALREADY_USED'));
 assert.throws(() => L.calculate('(p)[C6N]tA'), reason('MISSING_ATTACHMENT_SITE'));
-assert.equal(L.calculateSafe('tA**(pp)').errors[0].reasonCode, 'UNDEFINED_MODIFIED_POLYPHOSPHATE');
+const distalModified = L.toAssemblyGraph('tA**(pp)');
+distalModified.terminations.find(t => t.kind === 'linkage').linkages[1] = 'PS2';
+assert.throws(() => L.expandAssemblyGraph(distalModified), reason('UNDEFINED_MODIFIED_POLYPHOSPHATE'));
 
 const parent = M.start('[GlycerolBranch]A');
 const site = M.available(parent)[0];
 assert(site);
-const branched = M.branch(parent, {siteId:site.id, sequence:'tA**Agn', linkage:'MsPA', childEnd:'start'});
+const branched = M.branch(parent, {siteId:site.id, sequence:'tA**Agn', linkage:'MsPA', childEnd:'end'});
 assert(L.connected(branched.graph));
 assert(!M.available(branched).some(available => available.id === site.id));
 assert.equal(M.restore(M.exportJSON(branched)).formula, branched.formula);

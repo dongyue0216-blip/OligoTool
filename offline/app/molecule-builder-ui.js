@@ -5,7 +5,7 @@ const MoleculeBuilderUI=(()=>{
  let active=null;const current=()=>active||states.at(-1);
  let states=[],preview=null,secondary=null,candidates=[],quickResult=null;
  const host=document.createElement('article');host.id='moleculeBuilder';document.querySelector('.workflow').style.display='none';$('sequenceWorkspace').append(host);
- host.innerHTML=`<h2 id="builderTitle"></h2><p id="builderHelp" class="muted"></p><div class="row"><button id="builderStart"></button><button id="builderRestore"></button><input type="file" id="builderStateFile" accept=".json" hidden></div><div id="builderHistory"></div><button id="builderAdd"></button><section id="builderDraft" hidden><label id="operationLabel"></label><select id="builderOperation"><option value="reaction"></option><option value="branch"></option></select><div id="builderBranch"><label id="branchSiteLabel"></label><select id="builderSite"></select><label id="branchSequenceLabel"></label><textarea id="builderSequence" spellcheck="false" placeholder="rArC / [GlycerolBranch]rA / [UserBlock]rA"></textarea><div class="row"><label><span data-ui="backbone.linkage"></span><select id="builderLinkage"></select></label><span id="childEndLabel"></span></div></div><div id="builderReaction"><div id="builderManualFamily" hidden><label for="builderFamily" id="familyLabel"></label><select id="builderFamily"></select></div><label for="builderReagentFile" id="builderReagentLabel" hidden></label><input type="file" id="builderReagentFile" accept=".mol,.sdf"><textarea id="builderReagent" placeholder="MOL / SDF"></textarea><button id="builderDetect" hidden></button><label id="builderCandidateLabel" hidden><span id="builderChoice"></span><select id="builderCandidate"></select></label><p id="builderCandidateInfo" class="muted" role="status"></p><button type="button" id="builderManual" aria-controls="builderManualFamily" aria-expanded="false"></button></div><div class="triptych"><div id="builderStarting"></div><div id="builderSecondary"></div></div><div class="row"><button id="builderPreview"></button><button id="builderApply" disabled></button></div><div id="builderProduct"></div></section><p id="builderStatus" role="status"></p>`;
+ host.innerHTML=`<h2 id="builderTitle"></h2><p id="builderHelp" class="muted"></p><div class="row"><button id="builderStart"></button><button id="builderRestore"></button><input type="file" id="builderStateFile" accept=".json" hidden></div><div id="builderHistory"></div><button id="builderAdd"></button><section id="builderDraft" hidden><label id="operationLabel"></label><select id="builderOperation"><option value="reaction"></option><option value="branch"></option></select><div id="builderBranch"><label id="branchSiteLabel"></label><select id="builderSite"></select><label id="branchSequenceLabel"></label><textarea id="builderSequence" spellcheck="false" placeholder="rArC / [GlycerolBranch]rA / [UserBlock]rA"></textarea><div class="row"><label><span data-ui="backbone.linkage"></span><select id="builderLinkage"></select></label><span id="childEndLabel"></span></div></div><div id="builderReaction"><div id="builderManualFamily" hidden><label for="builderFamily" id="familyLabel"></label><select id="builderFamily"></select></div><input type="file" id="builderReagentFile" accept=".mol,.sdf"><textarea id="builderReagent" placeholder="MOL / SDF"></textarea><button id="builderDetect" hidden></button><label id="builderCandidateLabel" hidden><span id="builderChoice"></span><select id="builderCandidate"></select></label><p id="builderCandidateInfo" class="muted" role="status"></p><button type="button" id="builderManual" aria-controls="builderManualFamily" aria-expanded="false"></button></div><div class="triptych"><div id="builderStarting"></div><div id="builderSecondary"></div></div><div class="row"><button id="builderPreview"></button><button id="builderApply" disabled></button></div><div id="builderProduct"></div></section><p id="builderStatus" role="status"></p>`;
  const exportProduct=document.createElement('button');
  exportProduct.id='builderExportProduct';exportProduct.type='button';exportProduct.hidden=true;
  $('builderStatus').after(exportProduct);
@@ -21,15 +21,15 @@ const MoleculeBuilderUI=(()=>{
   states.forEach((s,i)=>{const d=document.createElement('details');d.dataset.state=s.id;d.open=i===states.length-1||open.has(s.id);const summary=document.createElement('summary');summary.textContent=(s===current()?UILanguage.text("current.molecule"):'')+i+' · '+operationName(s)+' · '+s.formula;d.append(summary);const v=document.createElement('div');d.append(v);let mounted=false;const mount=()=>{if(d.open&&!mounted){LocalViewers.mount(v,record(s),{title:summary.textContent,exports:{name:'molecule-'+s.id}});mounted=true;}};d.addEventListener('toggle',mount);mount();const row=document.createElement('div');row.className='row';const use=document.createElement('button');use.textContent=UILanguage.text("continue.from.this.state");use.onclick=()=>{active=s;history();openDraft();};row.append(use);d.append(row);box.append(d);});
   $('builderAdd').disabled=!states.length;
  }
- function start(){invalidate();const s=$('kind').value==='sequence'?MoleculeBuilder.start($('input').value):MoleculeBuilder.fromGraph(Sandbox.A[$('kind').value]($('input').value).graph);states=[s];active=null;history();$('builderDraft').hidden=true;UILanguage.write($('builderStatus'),()=>UILanguage.text("state.0.created.use.add.step.to.continue"));}
+ function start(){invalidate();const s=$('kind').value==='sequence'?MoleculeBuilder.start($('input').value):MoleculeBuilder.fromGraph(Sandbox.A[$('kind').value]($('input').value).graph);states=[s];active=null;history();$('builderOperation').value='reaction';openDraft();}
  const manual=()=>!$('builderManualFamily').hidden;
  const branchMode=()=>$('builderOperation').value==='branch';
  const selectedFamily=()=>manual()?($('builderFamily').value||null):null;
  const selectedCandidate=()=>candidates.find(c=>c.candidate_id===$('builderCandidate').value);
  const reagentSource=ReagentSource.mount({input:$('builderReagent'),file:$('builderReagentFile'),language:$('language'),
-  family:selectedFamily,substrate:()=>current()?.graph,defaultSource:'builtin',invalidate:refreshReaction});
+  family:selectedFamily,substrate:()=>current()?.graph,invalidate:refreshReaction});
  function updateOperation(){
-  invalidate();const branch=branchMode();$('builderSecondary').hidden=branch;$('builderBranch').hidden=!branch;$('builderReaction').hidden=branch;
+  invalidate();reagentSource.invalidateBatch();const branch=branchMode();if(branch)reagentSource.refresh(false,false);$('builderSecondary').hidden=branch;$('builderBranch').hidden=!branch;$('builderReaction').hidden=branch;
   const s=current();if(!s)return;
   renderBranchSites();
   if(!branch){refreshReaction();return;}
@@ -51,7 +51,7 @@ const MoleculeBuilderUI=(()=>{
   $('builderManual').textContent=value?UILanguage.text("back.to.quick"):UILanguage.text("advanced.manual");
   $('builderDetect').hidden=!value;
  }
- function openDraft(){if(!states.length)return;$('builderDraft').hidden=false;uploadRevision++;reagentSource.reset();$('builderFamily').value='';setManual(false);updateOperation();}
+ function openDraft(){if(!states.length)return;$('builderDraft').hidden=false;reagentSource.reset();$('builderFamily').value='';setManual(false);updateOperation();}
  function highlightReaction(){
   const s=current();if(!s)return;
   const sharedPair=candidates.length&&candidates.every(c=>c.site_pair_id===candidates[0].site_pair_id);
@@ -122,7 +122,6 @@ const MoleculeBuilderUI=(()=>{
   const family=selectedFamily();
   try{
    reagentSource.refresh(true,family!=='DisulfideReduction');
-   $('builderReagentLabel').hidden=$('builderReagentFile').hidden;
    $('builderSecondary').hidden=family==='DisulfideReduction';
    if(!family){
     if(reagentSource.hasSelection())secondary=reagentSource.graph();
@@ -147,23 +146,12 @@ const MoleculeBuilderUI=(()=>{
   }
  }
  $('builderStart').onclick=()=>attempt(start);$('builderAdd').onclick=()=>attempt(openDraft);$('builderOperation').onchange=()=>attempt(updateOperation);$('builderSite').onchange=()=>attempt(updateOperation);
- $('builderManual').onclick=()=>{setManual(!manual());refreshReaction();};
- $('builderFamily').onchange=refreshReaction;
+ $('builderManual').onclick=()=>{setManual(!manual());reagentSource.invalidateBatch();refreshReaction();};
+ $('builderFamily').onchange=()=>{reagentSource.invalidateBatch();refreshReaction();};
  $('builderDetect').onclick=()=>attempt(detect);
  for(const id of ['builderSequence','builderLinkage'])$(id).addEventListener('input',invalidate);
  $('builderCandidate').oninput=()=>{invalidate();$('builderStatus').textContent='';updateCandidate();};
- let uploadRevision=0;
- $('builderReagent').oninput=()=>{uploadRevision++;refreshReaction();};
- $('builderReagentFile').onchange=async()=>{
-  const token=++uploadRevision,file=$('builderReagentFile').files[0],state=current();
-  if(!file)return;
-  $('builderReagent').value='';refreshReaction();
-  try{
-   const value=await file.text();
-   if(token!==uploadRevision||state!==current()||$('builderDraft').hidden)return;
-   $('builderReagent').value=value;refreshReaction();
-  }catch(e){if(token===uploadRevision)UILanguage.errorInto($('builderStatus'),e);}
- };
+ $('builderReagent').oninput=refreshReaction;
  function materialize(){
   const s=current();
   if(branchMode())return MoleculeBuilder.branch(s,{siteId:$('builderSite').value,sequence:$('builderSequence').value,linkage:$('builderLinkage').value});
@@ -193,7 +181,7 @@ const MoleculeBuilderUI=(()=>{
  function renderProduct(){
   LocalViewers.mount('builderProduct',record(preview),{title:UILanguage.text("product.preview")});
  }
- function localize(){for(const [id,zh,eng]of [['builderTitle','分子构建 · 操作与状态','Molecule Builder · Operations & States'],['builderHelp','从序列开始，逐步进行反应或支链延长。应用后可导出该步骤的分子状态。','Sequence → Reaction / Branch Elongation → further steps. Apply saves a state; Export exports it.'],['builderStart','从输入序列建立新分子','Start new molecule from input sequence'],['builderRestore','导入分子状态','Import molecule state'],['builderAdd','+ 添加步骤','+ Add Step'],['operationLabel','操作类型','Operation type'],['branchSiteLabel','可用支链位点','Available branch site'],['branchSequenceLabel','支链序列（与主序列语法相同）','Branch Sequence (same syntax as main sequence)'],['childEndLabel','支链按 5′→3′ 输入，经 3′ 端连接','Enter child 5′→3′. Attaches at 3′.'],['familyLabel','反应类型','Reaction family'],['builderReagentLabel','选择第二反应物（MOL / SDF）','Choose Secondary Reagent (MOL / SDF)'],['builderDetect','检测兼容位点','Detect compatible sites'],['builderPreview','预览产物','Preview Product'],['builderChoice','兼容候选','Compatible options'],['builderApply', '应用修饰', 'Apply Modification']])$(id).textContent=txt(zh,eng);
+ function localize(){for(const [id,zh,eng]of [['builderTitle','分子构建 · 操作与状态','Molecule Builder · Operations & States'],['builderHelp','从序列开始，逐步进行反应或支链延长。应用后可导出该步骤的分子状态。','Sequence → Reaction / Branch Elongation → further steps. Apply saves a state; Export exports it.'],['builderStart','从输入序列建立新分子','Start new molecule from input sequence'],['builderRestore','导入分子状态','Import molecule state'],['builderAdd','+ 添加步骤','+ Add Step'],['operationLabel','操作类型','Operation type'],['branchSiteLabel','可用支链位点','Available branch site'],['branchSequenceLabel','支链序列（与主序列语法相同）','Branch Sequence (same syntax as main sequence)'],['childEndLabel','支链按 5′→3′ 输入，经 3′ 端连接','Enter child 5′→3′. Attaches at 3′.'],['familyLabel','反应类型','Reaction family'],['builderDetect','检测兼容位点','Detect compatible sites'],['builderPreview','预览产物','Preview Product'],['builderChoice','兼容候选','Compatible options'],['builderApply', '应用修饰', 'Apply Modification']])$(id).textContent=txt(zh,eng);
   $('builderOperation').options[0].textContent=UILanguage.text("post.functionalization");$('builderOperation').options[1].textContent=UILanguage.text("branch.elongation");const names=en()?['Auto-detect','CAP','Amine Coupling','Click Reaction','IEDDA / Tetrazine Ligation','Disulfide Reduction','Thiol–Maleimide','Thiol–Oxadiazole']:['自动检测','CAP','胺偶联','点击反应','IEDDA / 四嗪偶联','二硫键还原','巯基–马来酰亚胺','巯基–噁二唑'];Array.from($('builderFamily').options).forEach((o,i)=>o.textContent=names[i]);setManual(manual());history();
   if(!$('builderDraft').hidden&&branchMode()){renderBranchSites();renderBranchStarting();}
   if(preview)renderProduct();
@@ -210,7 +198,7 @@ const MoleculeBuilderUI=(()=>{
   if(preview||$('builderDraft').hidden||branchMode())return;
   if(!selectedFamily()&&!candidates.length&&reagentSource.hasSelection())refreshReaction();
   else if(candidates.length>1){
-   candidates=distinctProducts(candidates);populateCandidates(true);
+   candidates=MoleculeBuilder.distinctProducts(candidates,current().graph,secondary);populateCandidates(true);
   }
  });
  return {get states(){return states.slice();},get preview(){return preview;},record,start};

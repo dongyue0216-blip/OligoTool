@@ -8,42 +8,86 @@ const SmallFragmentDepictor=(()=>{
   if(record.assemblyGraph||g.photometry||g.atoms.length>250)return {graph:g,status:'semantic bamboo / provenance composition; generic oligo redraw prohibited'};
   if(!engine)return {graph:g,status:status};
   if(g.atoms.some(a=>a.s)||g.bonds.some(b=>b.s))return {graph:g,status:'stereo gate: retained source geometry'};
-  let mol;try{mol=engine.get_mol(Lite.mol(g));if(!mol)throw Error('RDKit parse rejected');mol.set_new_coords(false);const back=Lite.parseMol(mol.get_molblock(),{manualMarkers:true}).graph;if(signature(g)!==signature(back))throw Error('identity/index/stereo gate rejected');const drawing=Sandbox.clone(g);drawing.atoms.forEach((a,i)=>{a.x=back.atoms[i].x;a.y=back.atoms[i].y;});return {graph:drawing,status:status+' default · coordinates only · identity gate PASS'};}catch(e){return {graph:g,status:'source geometry fallback: '+e.message};}finally{mol?.delete();}}
- function productIdentity(graph){
-  if(!engine||graph.atoms.some(atom=>atom.s))return null;
+  let mol;try{mol=engine.get_mol(Lite.mol(g));if(!mol)throw Error('RDKit parse rejected');if(JSON.parse(mol.get_stereo_tags()).CIP_bonds.length)return {graph:g,status:'stereo gate: retained source geometry'};mol.set_new_coords(false);const back=Lite.parseMol(mol.get_molblock(),{manualMarkers:true}).graph;if(signature(g)!==signature(back))throw Error('identity/index/stereo gate rejected');const drawing=Sandbox.clone(g);drawing.atoms.forEach((a,i)=>{a.x=back.atoms[i].x;a.y=back.atoms[i].y;});return {graph:drawing,status:status+' default · coordinates only · identity gate PASS'};}catch(e){return {graph:g,status:'source geometry fallback: '+e.message};}finally{mol?.delete();}}
+ function stereoTags(graph){
   let molecule;
   try{
-   molecule=engine.get_mol(Lite.mol(graph),JSON.stringify({removeHs:false}));
-   return molecule?.get_smiles()||null;
+   molecule=engine?.get_mol(Lite.mol(graph),JSON.stringify({removeHs:false}));
+   return molecule?JSON.parse(molecule.get_stereo_tags()):null;
   }catch{return null;}finally{molecule?.delete();}
  }
- // Use RDKit only to localize explicit V2000 aromatic bonds. Keep the original
- // atom records, bond stereo, SGroups and SDF metadata for the regular importer.
- function localizeAromaticBonds(text){
+ function productIdentity(graph){
+  if(!engine||graph.atoms.some(atom=>atom.s))return null;
+  let molecule,identity=null;
+  try{
+   molecule=engine.get_mol(Lite.mol(graph),JSON.stringify({removeHs:false}));
+   identity=molecule?.get_smiles()||null;
+  }catch{
+   return null;
+  }finally{
+   // Keep unresolved candidates available if the optional WASM identity
+   // provider cannot finish or release a large product.
+   try{molecule?.delete();}catch{identity=null;}
+  }
+  return identity;
+ }
+ // Localize aromatic orders only. Keep original coordinates, identifiers,
+ // stereo flags, atom properties, SGroups and SDF data in the input record.
+ function aromaticTable(lines){
+  if(lines[3]?.includes('V3000')){
+   const section=name=>{
+    const start=lines.indexOf('M  V30 BEGIN '+name),end=lines.indexOf('M  V30 END '+name);
+    if(start<0||end<=start)return [];
+    return lines.slice(start+1,end).map((line,i)=>({line,index:start+1+i,fields:line.trim().split(/\s+/).slice(2)}));
+   };
+   const atoms=section('ATOM'),ids=new Map(atoms.map(({fields},i)=>[fields[0],i]));
+   return {
+    elements:atoms.map(({fields})=>fields[1]),
+    bonds:section('BOND').map(({index,fields})=>({index,o:Number(fields[1]),a:ids.get(fields[2]),b:ids.get(fields[3])})),
+    replace:(line,o)=>line.replace(/^(M  V30\s+\d+\s+)4(?=\s)/,(_,prefix)=>prefix+o)
+   };
+  }
+  if(!lines[3]?.includes('V2000'))return null;
+  const atoms=Number(lines[3].slice(0,3)),bonds=Number(lines[3].slice(3,6)),start=4+atoms;
+  return {
+   elements:lines.slice(4,start).map(line=>line.slice(31,34).trim()),
+   bonds:lines.slice(start,start+bonds).map((line,i)=>({
+    index:start+i,a:Number(line.slice(0,3))-1,b:Number(line.slice(3,6))-1,o:Number(line.slice(6,9))
+   })),
+   replace:(line,o)=>line.slice(0,6)+String(o).padStart(3)+line.slice(9)
+  };
+ }
+ function localizeAromaticBonds(text,withExplicitHydrogens=null){
+  if(!engine)return null;
   const lines=text.replace(/\r/g,'').split('\n');
-  if(!engine||!lines[3]?.includes('V2000'))return null;
-  const counts=lines[3],atoms=Number(counts.slice(0,3)),bonds=Number(counts.slice(3,6));
-  const start=4+atoms,end=start+bonds,endRecord=lines.findIndex(line=>line.startsWith('M  END'));
-  if(!atoms||!bonds||endRecord<end||!lines.slice(start,end).some(line=>Number(line.slice(6,9))===4))return null;
+  const original=aromaticTable(lines),end=lines.findIndex(line=>line.startsWith('M  END'));
+  if(!original?.bonds.some(bond=>bond.o===4)||end<=original.bonds.at(-1).index)return null;
   let molecule;
   try{
-   molecule=engine.get_mol(lines.slice(0,endRecord+1).join('\n')+'\n',JSON.stringify({removeHs:false}));
+   molecule=engine.get_mol(withExplicitHydrogens||lines.slice(0,end+1).join('\n')+'\n',JSON.stringify({removeHs:false}));
    if(!molecule)return null;
-   const localized=molecule.get_molblock().split('\n');
-   if(!localized[3]?.includes('V2000')||localized[3].slice(0,6)!==counts.slice(0,6))return null;
-   for(let i=4;i<start;i++)if(lines[i].slice(31,34)!==localized[i].slice(31,34))return null;
-   const endpoints=line=>[Number(line.slice(0,3)),Number(line.slice(3,6))].sort((a,b)=>a-b).join(':');
-   const orders=new Map(localized.slice(start,end).map(line=>[endpoints(line),Number(line.slice(6,9))]));
-   if(orders.size!==bonds)return null;
-   for(let i=start;i<end;i++){
-    const line=lines[i],before=Number(line.slice(6,9)),after=orders.get(endpoints(line));
-    if(before===4){
-     if(after!==1&&after!==2)return null;
-     lines[i]=line.slice(0,6)+String(after).padStart(3)+line.slice(9);
-    }else if(before!==after)return null;
+   const localized=aromaticTable(molecule.get_molblock().split('\n'));
+   const atomCount=original.elements.length;
+   if(!localized||localized.elements.length<atomCount||
+      original.elements.some((symbol,i)=>symbol!==localized.elements[i]))return null;
+   const extraAtoms=localized.elements.slice(atomCount);
+   if(extraAtoms.some(symbol=>symbol!=='H')||extraAtoms.length&&!withExplicitHydrogens)return null;
+   const endpoints=({a,b})=>a<b?a+':'+b:b+':'+a;
+   const heavyBonds=localized.bonds.filter(({a,b})=>a<atomCount&&b<atomCount);
+   const orders=new Map(heavyBonds.map(bond=>[endpoints(bond),bond.o]));
+   if(heavyBonds.length!==original.bonds.length||orders.size!==original.bonds.length)return null;
+   for(const bond of original.bonds){
+    if(bond.a===undefined||bond.b===undefined)return null;
+    const order=orders.get(endpoints(bond));
+    if(bond.o===4){
+     if(order!==1&&order!==2)return null;
+     const updated=original.replace(lines[bond.index],order);
+     if(updated===lines[bond.index])return null;
+     lines[bond.index]=updated;
+    }else if(bond.o!==order)return null;
    }
    return lines.join('\n');
   }catch{return null;}finally{molecule?.delete();}
  }
- return {ready,coordinates,productIdentity,localizeAromaticBonds,get status(){return status;}};
+ return {ready,coordinates,stereoTags,productIdentity,localizeAromaticBonds,get status(){return status;}};
 })();

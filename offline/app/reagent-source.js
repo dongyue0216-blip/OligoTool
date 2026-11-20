@@ -19,10 +19,30 @@ const ReagentSource=(()=>{
   label.append(document.createTextNode(''),source);
   entryLabel.append(document.createTextNode(''),entry);
   file.before(label,entryLabel);
+  let selectedImport=null;
+  const importer=StructureImportUI.mount(file,{
+   open(row){
+    selectedImport=row;
+    input.value=row.mol;
+    input.dispatchEvent(new Event('input'));
+   },
+   clearSelection(){
+    if(!selectedImport)return;
+    selectedImport=null;input.value='';input.dispatchEvent(new Event('input'));
+   },
+   batch(rows,host){
+    const starting=substrate(),selectedFamily=family();
+    return StructureImportUI.planBatch(rows,host,starting,selectedFamily,()=>substrate()===starting&&family()===selectedFamily&&!importer.panel.hidden);
+   }
+  });
+  const manualInput=document.createElement('details'),manualLabel=document.createElement('summary');
+  input.before(manualInput);manualInput.append(manualLabel,input);
+  manualInput.addEventListener('toggle',()=>{if(manualInput.open)importer.panel.classList.add('coupling-single');});
   let choices=new Map();
   const english=()=>language.value==='en';
   const text=(zh,en)=>english()?en:zh;
   function localize(){
+   manualLabel.textContent=text('粘贴 MOL 文本','Paste MOL text');
    label.firstChild.nodeValue=UILanguage.text("reagent.source");
    entryLabel.firstChild.nodeValue=family()==null?UILanguage.text("choose.secondary.reagent"):UILanguage.text("compatible.reagent");
    const selected=source.value||defaultSource;
@@ -34,8 +54,11 @@ const ReagentSource=(()=>{
    entryLabel.firstChild.nodeValue=family()==null?UILanguage.text("choose.secondary.reagent"):UILanguage.text("compatible.reagent");
    label.hidden=!visible;source.disabled=!enabled||!visible;
    entryLabel.hidden=!visible||upload;entry.disabled=!enabled||entryLabel.hidden;
-   input.hidden=file.hidden=!visible||!upload;
-   input.disabled=file.disabled=!enabled||input.hidden;
+   const hide=!visible||!upload;
+   if(hide||!enabled)importer.clearResults();
+   input.hidden=manualInput.hidden=hide;
+   input.disabled=file.disabled=!enabled||hide;
+   importer.panel.hidden=hide||!enabled;
    if(!visible||upload||!enabled)return;
    const selected=entry.value;
    const starting=substrate();
@@ -47,6 +70,7 @@ const ReagentSource=(()=>{
   function graph(){
    if(source.value==='upload'){
     const text=input.value,selectedFamily=family();
+    if(selectedImport?.mol===text)return structuredClone(selectedImport.parsed.graph);
     return parseUpload(text,selectedFamily);
    }
    const row=choices.get(entry.value);
@@ -62,7 +86,8 @@ const ReagentSource=(()=>{
   language.addEventListener('change',localize);
   localize();
   return {graph,refresh,hasSelection:()=>source.value==='upload'?!!input.value.trim():choices.has(entry.value),
-   reset(){source.value=defaultSource;entry.value='';input.value='';file.value='';}};
+   invalidateBatch:importer.clearResults,
+   reset(){importer.reset();manualInput.open=false;selectedImport=null;source.value=defaultSource;entry.value='';input.value='';file.value='';}};
  }
  return {mount,parseUpload};
 })();

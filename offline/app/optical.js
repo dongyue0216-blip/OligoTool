@@ -38,7 +38,15 @@ const Optical = (() => {
   try{if(chemicalIdentity(Lite.expandAssemblyGraph(lane.assembly))!==chemicalIdentity(graph))return null;}catch{return null;}
   return {graph,assembly:lane.assembly,laneId:lane.id};
  }
- function analyze(snapshot, parameters=pack, overrides, reaction=null){
+ function analyze(...args){
+  try{return analyzeModel(...args);}
+  catch(error){
+   return {supported:false,status:'UNSUPPORTED',estimated:false,
+    reason:'OPTICAL_ANALYSIS_ERROR: '+(error.message||String(error)),
+    evidence:{tier:'unsupported',basis:'none',reasonCodes:['OPTICAL_ANALYSIS_ERROR']}};
+  }
+ }
+ function analyzeModel(snapshot, parameters=pack, overrides, reaction=null){
   const lane=assembly(snapshot), graph=snapshot.graph;
   const graphKey=graph?chemicalIdentity(graph):null;
   const reference={stateId:snapshot.id??null,graphRevision:snapshot.graphRevision??null,

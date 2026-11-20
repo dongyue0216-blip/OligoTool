@@ -12,7 +12,10 @@ const SandboxValidation=(()=>{
    check(before===JSON.stringify(r),'C input mutated');
    for(const out of [off,on]){check(Sandbox.identity(r.graph)===Sandbox.identity(out.drawing),'atom/bond/charge/stereo changed');check(JSON.stringify(Lite.graphProperties(out.drawing))===JSON.stringify(r.metrics),'formula/MW changed');check(out.drawing.atoms.length===r.graph.atoms.length&&out.drawing.bonds.length===r.graph.bonds.length,'count changed');}
    check(Sandbox.identity(on.drawing)===Sandbox.identity(off.drawing),'abbreviation identity changed');
-   if(f.id==='20mer')check(JSON.stringify(r.graph.atoms)===JSON.stringify(on.drawing.atoms)&&JSON.stringify(r.graph.routes||[])===JSON.stringify(on.drawing.routes||[]),'bamboo changed');
+   if(f.id==='20mer'){
+    const expected=FragmentComposition.coordinates(r,0,{rows:PresentationOptions.rows}).graph;
+    check(JSON.stringify(expected.atoms)===JSON.stringify(on.drawing.atoms)&&JSON.stringify(expected.routes||[])===JSON.stringify(on.drawing.routes||[]),'sequence layout diverged from selected rows');
+   }
    if(['cuaac','workflow'].includes(f.id)){const cycle=ring(r.graph);check(!!cycle,'missing 1,2,3-triazole N3C2 ring');for(let i=0;i<5;i++){const a=on.drawing.atoms[cycle[i]],b=on.drawing.atoms[cycle[(i+1)%5]],z=on.drawing.atoms[cycle[(i+2)%5]],u=[a.x-b.x,a.y-b.y],v=[z.x-b.x,z.y-b.y],angle=Math.acos((u[0]*v[0]+u[1]*v[1])/(Math.hypot(...u)*Math.hypot(...v)))*180/Math.PI;check(Math.abs(angle-108)<1e-6,'triazole not a nondegenerate pentagon');check(Math.abs(Math.hypot(a.x-b.x,a.y-b.y)-1.5)<1e-6,'triazole unequal bond lengths');}}
    if(f.id==='abbreviation'){check(r.graph.normalization?.hadAbbreviation===true&&on.view.groups.some(g=>g.label==='OAc'||g.label==='Ac'),'alias normalization or match missing');check(on.svg.includes('<path'),'display connection between abbreviated groups missing');}
    if(loaded.workflow){for(let n=1;n<=loaded.workflow.steps.length;n++){const cp=Sandbox.A.checkpoint(loaded.workflow,n);check(cp.workflow.steps.length===n,'checkpoint wrong');check(JSON.stringify(cp.graph)===JSON.stringify(loaded.workflow.steps[n-1].output),'checkpoint identity wrong');check(Reactions.reload(cp.workflow).steps.length===n,'replay mismatch');}}

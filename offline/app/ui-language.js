@@ -140,16 +140,16 @@ const UILanguage=(()=>{
   "zoom": ["缩放", "Zoom"],
   "entry.name": ["条目名称", "Entry name"],
   "attachment.end": ["选择连接端", "Attachment end"],
-  "v2.4.3": ["v2.4.3", "v2.4.3"],
+  "v2.5.0": ["v2.5.0", "v2.5.0"],
   "local.private.offline": ["本地运行 · 数据留在本机 · 支持离线", "Local · Private · Offline"],
   "chemistry.design.presentation": ["化学 · 设计 · 展示", "Chemistry · Design · Presentation"],
-  "oligo.toolkit.v2.4.3": ["Oligo Toolkit / v2.4.3", "Oligo Toolkit / v2.4.3"],
+  "oligo.toolkit.v2.5.0": ["Oligo Toolkit / v2.5.0", "Oligo Toolkit / v2.5.0"],
   "invalid.reagent": ["试剂无效", "Invalid reagent"],
   "export.chemdraw.cdxml": ["导出 ChemDraw（.cdxml）", "Export ChemDraw (.cdxml)"],
   "export.schematic.svg": ["导出示意图（.svg）", "Export schematic (.svg)"],
   "oh.oxygen.atom": ["羟基氧原子 ", "OH oxygen atom "],
   "exact.mass": ["精确质量", "Exact mass"],
-  "upload.mol.sdf": ["上传 MOL / SDF", "Upload MOL / SDF"],
+  "upload.mol.sdf": ["上传文件", "Upload files"],
   "add.branch.attachment.site": ["＋ 添加支链连接位点", "＋ Add branch attachment site"],
   "branch": ["支链 ", "Branch "],
   "custom.chemistry": ["自定义化学", "Custom Chemistry"],
@@ -340,7 +340,7 @@ const UILanguage=(()=>{
  }
  function errorInto(node,source){write(node,()=>error(source));}
  function localize(){
-  document.title=text('oligo.toolkit.v2.4.3');
+  document.title=text('oligo.toolkit.v2.5.0');
   for(const [data,attribute] of [['ui',null],['uiAria','aria-label'],['uiPlaceholder','placeholder']]){
    const suffix=data.replace(/[A-Z]/g,c=>'-'+c.toLowerCase());
    document.querySelectorAll('[data-'+suffix+']').forEach(node=>{

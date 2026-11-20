@@ -45,6 +45,8 @@
   "app/snapshots/C-abbreviation/engine.js",
   "app/snapshots/C/presentation.js",
   "app/structure-presentation.js",
+  "app/structure-import.js",
+  "app/structure-import-ui.js",
   "app/ui-language.js",
   "app/validation.js",
   "app/workspaces.js",

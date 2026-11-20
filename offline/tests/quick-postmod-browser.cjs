@@ -14,7 +14,10 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
   await page.selectOption('#language','en');
   const select='#builderReagentLibraryEntry',candidate=page.locator('#builderCandidate');
   const info=page.locator('#builderCandidateInfo'),apply=page.locator('#builderApply'),preview=page.locator('#builderPreview');
-  const builtin=id=>page.selectOption(select,'builtin:linker1:'+id);
+  const builtin=async id=>{
+   await page.selectOption('#builderReagentSource','builtin');
+   await page.selectOption(select,'builtin:linker1:'+id);
+  };
   const open=async(input,kind='sequence')=>{
    await page.selectOption('#kind',kind);
    await page.fill('#input',input);

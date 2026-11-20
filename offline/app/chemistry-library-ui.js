@@ -1,6 +1,6 @@
 'use strict';
 const ChemistryLibraryUI=(()=>{
- function mount(store,{refresh,edit,reset,save,dirty}){
+ function mount(store,{refresh,edit,reset,save,upload,dirty}){
   const $=id=>document.getElementById(id);
   const tr=(zh,en)=>$('language').value==='en'?en:zh;
   const add=(parent,tag,label='',id='')=>{
@@ -19,6 +19,7 @@ const ChemistryLibraryUI=(()=>{
    return node;
   };
   const box=$('library'),editor=$('custom').querySelector('.custom-grid');
+  const editorInput=editor.querySelector(':scope > div');
   const root=add($('custom'),'section');root.className='chemistry-library';
   $('custom').querySelector('[data-i18n=custom]').hidden=true;
   const editorNote=$('custom').querySelector('[data-i18n=customnote]');
@@ -28,6 +29,7 @@ const ChemistryLibraryUI=(()=>{
   const tabs=add(header,'div');tabs.className='chemistry-tabs';
   const controls=add(header,'div');controls.className='chemistry-actions';
   const notice=add(root,'p','','libraryNotice');notice.setAttribute('role','status');
+  root.append(upload);
   const layout=add(root,'div');layout.className='chemistry-layout';
   const browser=add(layout,'div');browser.className='chemistry-browser';
   const search=add(browser,'input','','librarySearch');search.type='search';
@@ -64,7 +66,7 @@ const ChemistryLibraryUI=(()=>{
   const names=()=>({custom:tr('我的自定义','My Custom'),builtin:tr('内置化学库','Built-in')});
   const rows=()=>scope==='builtin'?builtins:store.state.records;
   const absent=()=>tr('未提供','Not provided');
-  const category=r=>UILanguage.status(r.category??r.runtime?.category??r.family??r.type??tr('自定义','Custom'));
+  const category=r=>r.assembly_supported===false?tr('偶联试剂','Coupling reagent'):UILanguage.status(r.category??r.runtime?.category??r.family??r.type??tr('自定义','Custom'));
   const status=()=>notice.textContent=store.blocked?tr('无法读取本地化学库，原始记录已保留 · ','Local chemistry library unreadable. Original records preserved · ')+store.status:message?.()||'';
   function clearViewer(host){
    LocalViewers.instances.get(host)?.dispose();
@@ -348,6 +350,9 @@ const ChemistryLibraryUI=(()=>{
    box.scrollTop=scroll;
   }
   function renderControls(list){
+   upload.hidden=scope!=='custom'||store.blocked;
+   if(editing&&upload.parentElement!==editorInput)editorInput.prepend(upload);
+   if(!editing&&upload.parentElement!==root)root.insertBefore(upload,layout);
    controls.replaceChildren();
    button(controls,tr('导入','Import'),()=>confirmNavigation(()=>{render();file.click();}),'mergeChemistryLibrary').disabled=store.blocked;
    if(scope==='custom'){
@@ -391,7 +396,8 @@ const ChemistryLibraryUI=(()=>{
   }
   search.oninput=()=>{const next=!!search.value.trim();if(scope==='builtin'){if(next&&!searching)browseId=activeId;if(!next&&searching)activeId=browseId;}searching=next;render();};
   render();
-  return {render,leave};
+  return {render,leave,isEditing:()=>editing,
+   openStructure:load=>editing?load():confirmNavigation(()=>{activeId=null;openEditor(null);load();})};
  }
  return {mount};
 })();

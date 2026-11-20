@@ -9,6 +9,9 @@ const Batch = (() => {
  function names(rows,{sequenceOnly=false}={}){const used=new Set();return rows.map((r,i)=>{let base=String((sequenceOnly?r['Compound ID']??r.ID:r.ID)||'').normalize('NFKC').trim().replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g,'_').replace(/[. ]+$/g,'').slice(0,100).replace(/[. ]+$/g,'')||'row_'+(r.sourceRow||i+2);if(/^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(base))base='_'+base;let s=base,n=2;while(used.has(s.toLowerCase()))s=base+'_'+n++;used.add(s.toLowerCase());return s;});}
  async function run(rows,{sequenceOnly=false,formats=[],structures=new Map(),progress=()=>{},cancelled=()=>false,onResult=()=>{},rowsPerColumn=PresentationOptions.rows}={}){
   const output=[],diagnostics=new Map(),entries=sequenceOnly?null:BatchWorkflow.catalog(structures),stems=names(rows,{sequenceOnly}),zip=formats.length?new JSZip():null;let bytes=0;const started=performance.now();
+  // Keep only the most recent successful path per sequence. Checkpoints are
+  // immutable and this cache belongs to the current reagent catalog and run.
+  const paths=new Map();
   for(let i=0;i<rows.length;i++){
    if(cancelled())break;
    const input=rows[i],r={ID:input.ID,Name:input.Name||'',Sequence:input.Sequence,'Workflow Status':'FAILED','Last Successful Step':'','Operations Applied':'',Candidates:'',Formula:'','Average MW':'','Exact Mass':'',epsilon260:'','nmol/OD260':'','ug/OD260':'','Chemistry Status':'','Structure Status':formats.length?'STRUCTURE_UNSUPPORTED':'NOT_REQUESTED','OD Status':'UNSUPPORTED','Error/Warning':'','Output Name':'','Source Row':input.sourceRow||i+2};
@@ -17,11 +20,20 @@ const Batch = (() => {
    let state=null,step=0;
    try{
     if(input.inputError)throw Error(input.inputError);
-    state=MoleculeBuilder.start(input.Sequence);
+    const previous=paths.get(input.Sequence);
+    state=previous?.start||MoleculeBuilder.start(input.Sequence);
+    const path={start:state,steps:[]};
+    paths.delete(input.Sequence);
+    paths.set(input.Sequence,path);
+    if(paths.size>4)paths.delete(paths.keys().next().value);
+    let matching=Boolean(previous);
     r['Last Successful Step']=0;
     for(const op of sequenceOnly?[]:input.operations||[]){
      step=op.step;
-     const next=BatchWorkflow.apply(state,op,entries);
+     const key=JSON.stringify([op.action,op.reagentId,op.selection,op.inputError]);
+     const cached=matching?previous.steps[path.steps.length]:undefined;
+     matching=cached?.key===key;
+     const next=matching?{state:cached.state}:BatchWorkflow.apply(state,op,entries);
      if(next.review){
       r['Workflow Status']='NEEDS REVIEW';
       r['Review Step']=step;
@@ -29,8 +41,10 @@ const Batch = (() => {
       throw Error(next.message||'Multiple compatible candidates. Choose a product in Toolkit.');
      }
      state=next.state;
+     if(path.steps.length<15)path.steps.push({key,state});
      r['Last Successful Step']=step;
      operations.push(step+' '+state.operation.kind+(op.input?' ('+op.input+')':''));
+     if(!matching&&(input.operations?.length??0)>1)await pause();
     }
     const o=state.optical;
     r.Formula=state.formula;r['Average MW']=state.average_mw;r['Exact Mass']=state.exact_mass;
@@ -53,7 +67,8 @@ const Batch = (() => {
    }
    r['Operations Applied']=operations.join(' → ');
    if(r['Workflow Status']==='PASS'){
-    onResult(state,r,i);
+    const notification=onResult(state,r,i);
+    if(notification)await notification;
     if(formats.length){
      const files=[];
      try{
@@ -66,7 +81,7 @@ const Batch = (() => {
          unavailable.push(format+': '+schematic.reason);
          continue;
         }
-        if(['cdxml','mol','sdf'].includes(format))drawing||=LocalViewers.chemicalDrawing(record,rowsPerColumn);
+        if(['cdxml','mol','sdf','svg'].includes(format))drawing||=LocalViewers.chemicalDrawing(record,rowsPerColumn);
         const data=LocalViewers.serializeStructure(record,format,{name:stems[i],drawing,schematic,rows:rowsPerColumn});
         const filename=stems[i]+'.'+(sequenceOnly&&format==='schematic.svg'?'svg':format);
         zip.file(filename,data);bytes+=new TextEncoder().encode(data).length;files.push(filename);
@@ -92,7 +107,7 @@ const Batch = (() => {
   }
   return {rows:output,diagnostics,zip,bytes,elapsedMs:performance.now()-started,total:rows.length,cancelled:output.length<rows.length};
  }
- function summary(r){const a=r.rows;return [['Metric','Value'],['Total input',r.total],['Processed',a.length],['Cancelled / unprocessed',r.total-a.length],['Chemistry valid',a.filter(x=>!!x.Formula).length],['Chemistry pending',a.filter(x=>x['Chemistry Status']==='CHEMISTRY_PENDING').length],['Chemistry failed',a.filter(x=>x['Workflow Status']==='FAILED').length],['Structure OK',a.filter(x=>x['Structure Status']==='OK').length],['Structure export errors',a.filter(x=>/EXPORT_ERROR/.test(x['Structure Status'])).length],['Structure formats unavailable',a.filter(x=>['PARTIAL_UNSUPPORTED','STRUCTURE_UNSUPPORTED'].includes(x['Structure Status'])).length],['OD unavailable',a.filter(x=>x['OD Status']==='OD_PARAMETER_UNAVAILABLE').length],['OD estimated',a.filter(x=>x['OD Status']==='ESTIMATED').length],['Duration (s)',r.elapsedMs/1000],['Structure source bytes',r.bytes],...['PASS','NEEDS REVIEW','FAILED','UNRESOLVED'].map(status=>[status,a.filter(x=>x['Workflow Status']===status).length]),['Engine','Shared Molecule Builder and Presentation C'],['OD convention','1 OD260 = A260 1 in 1 mL at 1 cm'],['Version','v2.4.3']];}
+ function summary(r){const a=r.rows;return [['Metric','Value'],['Total input',r.total],['Processed',a.length],['Cancelled / unprocessed',r.total-a.length],['Chemistry valid',a.filter(x=>!!x.Formula).length],['Chemistry pending',a.filter(x=>x['Chemistry Status']==='CHEMISTRY_PENDING').length],['Chemistry failed',a.filter(x=>x['Workflow Status']==='FAILED').length],['Structure OK',a.filter(x=>x['Structure Status']==='OK').length],['Structure export errors',a.filter(x=>/EXPORT_ERROR/.test(x['Structure Status'])).length],['Structure formats unavailable',a.filter(x=>['PARTIAL_UNSUPPORTED','STRUCTURE_UNSUPPORTED'].includes(x['Structure Status'])).length],['OD unavailable',a.filter(x=>x['OD Status']==='OD_PARAMETER_UNAVAILABLE').length],['OD estimated',a.filter(x=>x['OD Status']==='ESTIMATED').length],['Duration (s)',r.elapsedMs/1000],['Structure source bytes',r.bytes],...['PASS','NEEDS REVIEW','FAILED','UNRESOLVED'].map(status=>[status,a.filter(x=>x['Workflow Status']===status).length]),['Engine','Shared Molecule Builder and Presentation C'],['OD convention','1 OD260 = A260 1 in 1 mL at 1 cm'],['Version','v2.5.0']];}
  function candidateRows(r){
   return r.Candidates?JSON.parse(r.Candidates).map(c=>({selection:c.id,description:[c.definition||c.family,c.orientation,
     ...c.sites.map(s=>['Input '+(s.input+1),s.motif,Object.entries(s.atoms).map(([role,n])=>role+' '+n).join(', ')].join(' / ')),
@@ -150,7 +165,8 @@ if(typeof document!=='undefined')window.initializeBatch=()=>{
  let displayed=null;
  function save(name,data,type){const u=URL.createObjectURL(new Blob([data],{type})),a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),30000);}
  function lock(value){busy=value;for(const id of ['batchfile','batchreagents','batchsheet','batchheader','batchid','batchseq','batchpreview','batchtemplate','batchStepCount','batchcalc','batchstructures'])el(id).disabled=value;el('batchcancel').disabled=!value;}
- function table(data,fields){displayed={data,fields};const t=el('batchtable');t.replaceChildren();const tr=document.createElement('tr');for(const f of fields){const th=document.createElement('th');th.textContent=batchLabel(f);tr.append(th);}t.append(tr);for(const r of [...data.slice(0,100),...data.slice(100).filter(row=>row['Workflow Status']==='NEEDS REVIEW')]){const tr=document.createElement('tr');for(const f of fields){const td=document.createElement('td');const v=r[f];if(f==='Candidates'&&v){
+ function table(data,fields){displayed={data,fields};const t=el('batchtable');t.replaceChildren();const tr=document.createElement('tr');for(const f of fields){const th=document.createElement('th');th.textContent=batchLabel(f);tr.append(th);}t.append(tr);for(const r of [...data.slice(0,100),...data.slice(100).filter(row=>row['Workflow Status']==='NEEDS REVIEW')])t.append(tableRow(r,fields));}
+ function tableRow(r,fields){const tr=document.createElement('tr');for(const f of fields){const td=document.createElement('td');const v=r[f];if(f==='Candidates'&&v){
     const details=document.createElement('details'),summary=document.createElement('summary'),choices=Batch.candidateRows(r);
     summary.textContent=en()?choices.length+' candidates':choices.length+' 个候选项';
     details.append(summary);
@@ -170,7 +186,7 @@ if(typeof document!=='undefined')window.initializeBatch=()=>{
      item.append(c.description,document.createElement('br'),button);details.append(item);
     }
     td.append(details);tr.append(td);continue;
-   }td.textContent=typeof v==='number'?((r['OD Status']==='ESTIMATED'&&['epsilon260','nmol/OD260','ug/OD260'].includes(f)?'≈ ':'')+(f==='ug/OD260'?v.toFixed(2):Number.isInteger(v)?v:v.toFixed(4))):(['Status','Workflow Status','Chemistry Status','Structure Status','OD Status'].includes(f)?batchLabel(v):['Warning','Error/Warning'].includes(f)&&v?displayWarning(v):v??'');tr.append(td);}t.append(tr);}}
+   }td.textContent=typeof v==='number'?((r['OD Status']==='ESTIMATED'&&['epsilon260','nmol/OD260','ug/OD260'].includes(f)?'≈ ':'')+(f==='ug/OD260'?v.toFixed(2):Number.isInteger(v)?v:v.toFixed(4))):(['Status','Workflow Status','Chemistry Status','Structure Status','OD Status'].includes(f)?batchLabel(v):['Warning','Error/Warning'].includes(f)&&v?displayWarning(v):v??'');tr.append(td);}return tr;}
  function batchLabel(value){
   const labels={
    'Structure Details':'结构详情','OD Details':'OD 详情',
@@ -252,7 +268,31 @@ if(typeof document!=='undefined')window.initializeBatch=()=>{
     return;
    }if(el('batchid').value===''||el('batchseq').value==='')throw Error('请选择 ID 与 Sequence 列');const n=Number(el('batchheader').value);if(!Number.isInteger(n)||n<1)throw Error('标题行必须是正整数');rows=Batch.readRows(book,el('batchsheet').value,Number(el('batchid').value),Number(el('batchseq').value),n-1);lock(true);let counts={VALID:0,INVALID:0,RECOGNIZED_PENDING:0},preview=[];for(let i=0;i<rows.length;i++){const r=rows[i],v=r.inputError?{status:'INVALID',message:r.inputError}:Batch.validate(r.Sequence);counts[v.status]++;preview.push({...r,Status:v.status,Warning:v.message});if(i%20===0){status(()=>UILanguage.text("validating")+(i+1)+' / '+rows.length);await new Promise(r=>setTimeout(r,0));}}table(preview,['ID','Sequence','Status','Warning']);status(()=>[rows.length+' '+UILanguage.text("rows"),UILanguage.status('VALID')+' '+counts.VALID,UILanguage.status('INVALID')+' '+counts.INVALID,UILanguage.status('RECOGNIZED_PENDING')+' '+counts.RECOGNIZED_PENDING,UILanguage.text("preview.shows.up.to.100.rows.calculation.includes.all.ro")].join(' · '));lock(false);el('batchcalc').disabled=el('batchstructures').disabled=!rows.length;}catch(e){lock(false);el('batchcalc').disabled=el('batchstructures').disabled=true;status(e.message);}};
  let lastRequestedStructures=false;
- async function execute(structures){if(busy||!rows.length)return;lastRequestedStructures=structures;stop=false;last=null;el('batchxlsx').disabled=el('batchzip').disabled=true;lock(true);try{const formats=structures?Array.from(document.querySelectorAll('[data-batch-format]:checked'),x=>x.dataset.batchFormat):[];if(structures&&!formats.length)throw Error('请选择至少一个结构格式');last=await Batch.run(rows,{formats,structures:uploads.registry,cancelled:()=>stop,progress:p=>status(()=>`${p.done} / ${p.total} · ${UILanguage.text("structure.data")} ${(p.bytes/1048576).toFixed(1)} MB`)});table(last.rows,['ID','Workflow Status','Last Successful Step','Formula','Average MW','Exact Mass','epsilon260','nmol/OD260','ug/OD260','Operations Applied','Error/Warning','Candidates','Structure Status','Structure Details','OD Status','OD Details','Output Name']);{const result=last;status(()=>`${result.cancelled?UILanguage.text("stopped.processed.results.retained"):UILanguage.text("calculation.complete")} · ${result.rows.length} / ${result.total} · ${(result.elapsedMs/1000).toFixed(2)} s`);};el('batchxlsx').disabled=false;el('batchzip').disabled=!last.zip||!last.bytes;}catch(e){status(()=>UILanguage.text("batch.processing.failed")+' '+UILanguage.error(e));}finally{lock(false);el('batchcalc').disabled=el('batchstructures').disabled=!rows.length;}}
+ async function execute(structures){
+  if(busy||!rows.length)return;
+  lastRequestedStructures=structures;stop=false;last=null;
+  el('batchxlsx').disabled=el('batchzip').disabled=true;lock(true);
+  try{
+   const formats=structures?Array.from(document.querySelectorAll('[data-batch-format]:checked'),x=>x.dataset.batchFormat):[];
+   if(structures&&!formats.length)throw Error('请选择至少一个结构格式');
+   const quotes=[],fields=['ID','Workflow Status','Last Successful Step','Formula','Average MW','Exact Mass','epsilon260','nmol/OD260','ug/OD260'];
+   const quoteFields=[...fields,'OD Status'];
+   table(quotes,quoteFields);
+   const progress=({done,total,bytes})=>status(()=>`${done} / ${total} · ${UILanguage.text("structure.data")} ${(bytes/1048576).toFixed(1)} MB`);
+   last=await Batch.run(rows,{formats,structures:uploads.registry,cancelled:()=>stop,progress,
+    onResult:(_state,row,index)=>{
+     if(index>=100)return;
+     quotes.push(row);
+     el('batchtable').append(tableRow(row,quoteFields));
+     if(formats.length&&quotes.length===1)return new Promise(resolve=>setTimeout(resolve,0));
+    }});
+   table(last.rows,[...fields,'Operations Applied','Error/Warning','Candidates','Structure Status','Structure Details','OD Status','OD Details','Output Name']);
+   const result=last;
+   status(()=>`${result.cancelled?UILanguage.text("stopped.processed.results.retained"):UILanguage.text("calculation.complete")} · ${result.rows.length} / ${result.total} · ${(result.elapsedMs/1000).toFixed(2)} s`);
+   el('batchxlsx').disabled=false;el('batchzip').disabled=!result.zip||!result.bytes;
+  }catch(e){status(()=>UILanguage.text("batch.processing.failed")+' '+UILanguage.error(e));}
+  finally{lock(false);el('batchcalc').disabled=el('batchstructures').disabled=!rows.length;}
+ }
  el('batchcalc').onclick=()=>execute(false);el('batchstructures').onclick=()=>execute(true);el('batchcancel').onclick=()=>{stop=true;status(()=>UILanguage.text("stopping.after.the.current.row"));};
  el('language').addEventListener('change',()=>{
   if(displayed)table(displayed.data,displayed.fields);
@@ -272,5 +312,17 @@ if(typeof document!=='undefined')window.initializeBatch=()=>{
   finally{lock(false);el('batchcalc').disabled=el('batchstructures').disabled=!rows.length;}
  };
  el('batchxlsx').onclick=()=>{try{XLSX.writeFile(Batch.workbook(last),'results.xlsx',{compression:true});}catch(e){status(()=>UILanguage.text("xlsx.export.failed")+' '+UILanguage.error(e));}};
- el('batchzip').onclick=async()=>{if(!last?.zip)return;el('batchzip').disabled=true;try{const result=await last.zip.generateAsync({type:'uint8array',compression:'DEFLATE',compressionOptions:{level:1}},p=>status('ZIP '+p.percent.toFixed(0)+'%'));save('structures.zip',result,'application/zip');status(()=>UILanguage.text("structures.zip.is.ready.output.names.match.the.filenames"));}catch(e){status(()=>UILanguage.text("zip.export.failed")+' '+UILanguage.error(e));}finally{el('batchzip').disabled=false;}};
+ el('batchzip').onclick=async()=>{
+  const current=last;
+  if(!current?.zip)return;
+  el('batchzip').disabled=true;
+  try{
+   current.zip.file('results.xlsx',XLSX.write(Batch.workbook(current),{type:'array',bookType:'xlsx',compression:true}));
+   const result=await current.zip.generateAsync({type:'uint8array',compression:'DEFLATE',compressionOptions:{level:1}},
+    p=>{if(last===current)status('ZIP '+p.percent.toFixed(0)+'%');});
+   save('structures.zip',result,'application/zip');
+   if(last===current)status(()=>UILanguage.text("structures.zip.is.ready.output.names.match.the.filenames"));
+  }catch(e){if(last===current)status(()=>UILanguage.text("zip.export.failed")+' '+UILanguage.error(e));}
+  finally{if(last===current)el('batchzip').disabled=false;}
+ };
 };

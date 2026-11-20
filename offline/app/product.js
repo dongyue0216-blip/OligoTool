@@ -1,7 +1,7 @@
 'use strict';
 const Product=(()=>{
- const $=id=>document.getElementById(id);let imported=null,entries=[];const store=ChemistryLibrary.create({getItem:k=>localStorage.getItem(k),setItem:(k,v)=>localStorage.setItem(k,v)});const refreshEntries=()=>{entries=store.state.records.map(r=>({id:r.id,name:r.symbol,imported:{graph:r.runtime,attachments:{5:r.runtime.attachments.upstream?.atom,3:r.runtime.attachments.downstream?.atom},optical:r.runtime.optical,extinction:r.runtime.extinction}}));};
- const words={customnav:['化学库','Chemistry Library'],reactionnav:['修饰反应','Modifications'],examples:['示例','Examples'],custom:['化学库','Chemistry Library'],customnote:['导入 MOL/SDF，选择羟基连接位点并保存。之后可在序列中用 [name] 引用该条目。','Import MOL/SDF → select real OH sites → save → use [name] in a sequence. A expands supported aliases to full atoms.'],importcustom:['导入并选择位点','Import & select sites'],savecustom:['保存','Save'],savenew:['保存并新建','Save & New'],secondary:['第二反应物 · MOL / SDF','Secondary reagent · MOL / SDF']};
+ const $=id=>document.getElementById(id);let imported=null,entries=[];const store=ChemistryLibrary.create({getItem:k=>localStorage.getItem(k),setItem:(k,v)=>localStorage.setItem(k,v)});const refreshEntries=()=>{entries=store.state.records.filter(r=>r.assembly_supported!==false).map(r=>({id:r.id,name:r.symbol,imported:{graph:r.runtime,attachments:{5:r.runtime.attachments.upstream?.atom,3:r.runtime.attachments.downstream?.atom},optical:r.runtime.optical,extinction:r.runtime.extinction}}));};
+ const words={customnav:['化学库','Chemistry Library'],reactionnav:['修饰反应','Modifications'],examples:['示例','Examples'],custom:['化学库','Chemistry Library'],customnote:['选择羟基连接位点并保存。可在序列中用 [符号] 引用构建块。','Select OH attachment sites and save the building block. Use its [symbol] in a sequence.'],importcustom:['导入并选择位点','Import & select sites'],savecustom:['保存','Save'],savenew:['保存并新建','Save & New'],secondary:['第二反应物','Secondary reagent']};
  function localize(){const en=$('language').value==='en';for(const [k,v]of Object.entries(words))document.querySelectorAll('[data-i18n="'+k+'"]').forEach(e=>e.textContent=v[+en]);}
  const branchList=document.createElement('div');
  branchList.id='branchSelectors';
@@ -50,9 +50,7 @@ const Product=(()=>{
  const branches=()=>Array.from(document.querySelectorAll('[data-branch-atom]'),e=>e.value);
  const attachments=()=>[$('fiveOH').value,$('threeOH').value,...branches()];
  const fingerprint=()=>JSON.stringify([$('customInput').value,$('customName').value,$('customDisplayName').value,attachments()]);
- let fileRequest=0;
  function resetEditor(){
-  fileRequest++;
   imported=null;editing=null;baseline=null;addBranch.disabled=true;
   $('attachmentTarget').value='fiveOH';
   for(const id of ['customInput','customName','customDisplayName','customFile'])$(id).value='';
@@ -96,11 +94,46 @@ const Product=(()=>{
   return row;
  }
  function attempt(fn){try{return fn();}catch(e){UILanguage.errorInto($('customStatus'),e);}}
- for(const [file,input]of [['customFile','customInput'],['reagentFile','reagentInput']])$(file).onchange=async()=>{const f=$(file).files[0];if(f){const ticket=file==='customFile'?++fileRequest:null;const contents=await f.text();if(ticket!==null&&ticket!==fileRequest)return;$(input).value=contents;if(file==='customFile'){imported=null;attempt(importMol);}else $('reaction').dispatchEvent(new Event('change'));}};
  $('reagentInput').oninput=()=>{try{$('reaction').dispatchEvent(new Event('change'));}catch(e){UILanguage.errorInto($('error'),e);}};
- $('customInput').addEventListener('input',()=>{fileRequest++;imported=null;addBranch.disabled=true;LocalViewers.instances.get($('customViewer'))?.dispose();$('customViewer').replaceChildren();UILanguage.write($('customStatus'),()=>UILanguage.text("input.changed.import.it.again.before.saving"));});
+ $('customInput').addEventListener('input',()=>{imported=null;addBranch.disabled=true;LocalViewers.instances.get($('customViewer'))?.dispose();$('customViewer').replaceChildren();UILanguage.write($('customStatus'),()=>UILanguage.text("input.changed.import.it.again.before.saving"));});
  for(const id of ['fiveOH','threeOH'])$(id).addEventListener('change',displayCustom);
  $('importCustom').onclick=()=>attempt(importMol);
+ function importSymbol(row,symbols){
+  const base='Import'+row.source.id.replaceAll('-','').slice(0,13);
+  let symbol=base;
+  for(let n=2;symbols.has(symbol.toLowerCase());n++)symbol=base+n;
+  symbols.add(symbol.toLowerCase());
+  return symbol;
+ }
+ const structureImporter=StructureImportUI.mount($('customFile'),{
+  autoOpen:()=>libraryUI.isEditing(),
+  open(row){
+   return libraryUI.openStructure(()=>{
+    $('customInput').value=row.mol;
+    if(!editing){
+     $('customDisplayName').value=row.name;
+     const symbols=new Set(store.state.records.map(r=>r.symbol.toLowerCase()));
+     $('customName').value=importSymbol(row,symbols);
+    }
+    loadGraph(structuredClone(row.parsed));
+    $('fiveOH').value=String(row.parsed.attachments[5]??'');
+    $('threeOH').value=String(row.parsed.attachments[3]??'');
+    displayCustom();
+   });
+  },
+  save(rows){
+   const symbols=new Set(store.state.records.map(r=>r.symbol.toLowerCase()));
+   const inputs=rows.map(row=>{
+    const input=structuredClone(row.parsed);
+    input.graph.metadata={...input.graph.metadata,displayName:row.name};
+    return {name:row.name,symbol:importSymbol(row,symbols),input};
+   });
+   const {saved,skipped,issues}=store.addImported(inputs);
+   if(saved){refreshConsumers();library();}
+   const en=$('language').value==='en';
+   return [(en?'Saved ':'已保存 ')+saved,(en?'Duplicates skipped ':'跳过重复 ')+skipped,...issues].join(' · ');
+  }
+ });
  store.load();refreshEntries();library();UILanguage.write($('customStatus'),()=>UILanguage.status(store.status));
  function refreshConsumers(){
   refreshEntries();
@@ -109,7 +142,7 @@ const Product=(()=>{
  }
  libraryUI=ChemistryLibraryUI.mount(store,{
   refresh:refreshConsumers,edit:editEntry,reset:resetEditor,save,
-  dirty:()=>baseline?.fingerprint!==fingerprint()
+  upload:structureImporter.panel,dirty:()=>baseline?.fingerprint!==fingerprint()
  });
  const refreshReagents=()=>{if(!$('customWorkspace')?.hidden)library();};
  document.addEventListener('builtin-reagents-changed',refreshReagents);

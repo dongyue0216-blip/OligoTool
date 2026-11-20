@@ -3,7 +3,7 @@ from pathlib import Path
 import hashlib,json,zipfile,subprocess
 root=Path(__file__).resolve().parents[1]
 version=(root/'VERSION').read_text().strip()
-assert version=='2.4.3'
+assert version and all(c in '0123456789abcdefghijklmnopqrstuvwxyz.-' for c in version)
 names=json.loads((root/'tools/runtime_manifest.json').read_text())
 out=root/'dist';out.mkdir(exist_ok=True)
 target=out/f'Oligo-Toolkit-v{version}.zip'

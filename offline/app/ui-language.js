@@ -140,10 +140,10 @@ const UILanguage=(()=>{
   "zoom": ["缩放", "Zoom"],
   "entry.name": ["条目名称", "Entry name"],
   "attachment.end": ["选择连接端", "Attachment end"],
-  "v2.5.0": ["v2.5.0", "v2.5.0"],
+  "v2.5.1": ["v2.5.1", "v2.5.1"],
   "local.private.offline": ["本地运行 · 数据留在本机 · 支持离线", "Local · Private · Offline"],
   "chemistry.design.presentation": ["化学 · 设计 · 展示", "Chemistry · Design · Presentation"],
-  "oligo.toolkit.v2.5.0": ["Oligo Toolkit / v2.5.0", "Oligo Toolkit / v2.5.0"],
+  "oligo.toolkit.v2.5.1": ["Oligo Toolkit / v2.5.1", "Oligo Toolkit / v2.5.1"],
   "invalid.reagent": ["试剂无效", "Invalid reagent"],
   "export.chemdraw.cdxml": ["导出 ChemDraw（.cdxml）", "Export ChemDraw (.cdxml)"],
   "export.schematic.svg": ["导出示意图（.svg）", "Export schematic (.svg)"],
@@ -340,7 +340,7 @@ const UILanguage=(()=>{
  }
  function errorInto(node,source){write(node,()=>error(source));}
  function localize(){
-  document.title=text('oligo.toolkit.v2.5.0');
+  document.title=text('oligo.toolkit.v2.5.1');
   for(const [data,attribute] of [['ui',null],['uiAria','aria-label'],['uiPlaceholder','placeholder']]){
    const suffix=data.replace(/[A-Z]/g,c=>'-'+c.toLowerCase());
    document.querySelectorAll('[data-'+suffix+']').forEach(node=>{

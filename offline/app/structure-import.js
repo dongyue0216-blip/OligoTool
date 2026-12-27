@@ -75,7 +75,7 @@ const StructureImport=(()=>{
    const labels=direct(node,'t'),label=labels.length===1?xmlText(labels[0]):null;
    const hydrogenLabel=h>0?e+'H'+(h===1?'':h):null;
    // ChemDraw can repeat explicit element and hydrogen properties in display text.
-   const redundantLabel=element&&e&&(label===e||label===hydrogenLabel&&hydrogenLabel!==null);
+   const redundantLabel=element&&e&&(label===e||e==='H'&&({D:'2',T:'3'})[label]===node.getAttribute('Isotope')||label===hydrogenLabel&&hydrogenLabel!==null);
    if(!['Element','Unspecified'].includes(type)||node.querySelector('fragment')||node.hasAttribute('ElementList')||
       (node.querySelector('t')&&!redundantLabel))
     throw Error(at+' has unresolved '+type+' '+xmlText(node));

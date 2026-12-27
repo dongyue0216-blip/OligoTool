@@ -35,7 +35,7 @@ const Reactions = (() => {
    if(pairs.has(k))fail('duplicate bond');
    pairs.add(k);valence[b.a]+=b.o;valence[b.b]+=b.o;
   }
-  g.atoms.forEach((a,i)=>{if(a.iso)fail('isotope graphs are not supported');const v=valence[i],t=Lite.valenceTarget(a,v);if((a.e==='H'&&a.h)||(a.e==='P'&&v!==5)||(a.e==='S'&&![0,1,2,4,6].includes(v)))fail('unsupported valence state');if(t===undefined||v+(a.e==='H'?0:a.h||0)!==t)fail('unsupported valence at atom '+(i+1));});
+  g.atoms.forEach((a,i)=>{if(a.iso&&!(a.e==='H'&&[2,3].includes(a.iso)))fail('unsupported isotope');const v=valence[i],t=Lite.valenceTarget(a,v);if((a.e==='H'&&a.h)||(a.e==='P'&&v!==5)||(a.e==='S'&&![0,1,2,4,6].includes(v)))fail('unsupported valence state');if(t===undefined||v+(a.e==='H'?0:a.h||0)!==t)fail('unsupported valence at atom '+(i+1));});
   if(!Lite.connected(g))fail('disconnected graph');return g;
  }
  // Explicit neutral Kekule N-phosphorylimidazole: P-N1-C=N-C=C1.

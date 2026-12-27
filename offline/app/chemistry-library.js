@@ -2,7 +2,7 @@
 // Local library boundary. No network, chemistry transformations or built-in writes.
 const ChemistryLibrary=(()=>{
  const REAGENT_KEY='oligo-disabled-builtin-reagents-v1';
- const TOOLKIT_VERSION='2.5.0';
+ const TOOLKIT_VERSION='2.5.1';
  const KEY='oligo-user-chemistry-library-baseline-v1',LEGACY=[];
  const copy=x=>JSON.parse(JSON.stringify(x)),fail=s=>{throw Error('LIBRARY: '+s);};
  const uuid=()=>globalThis.crypto.randomUUID();
